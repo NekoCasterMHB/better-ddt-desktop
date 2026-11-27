@@ -31,5 +31,7 @@
 "src\DDTDesktop\MiniMapCanvas.cs"
 "src\DDTDesktop\StyleTable.cs"
 "src\DDTDesktop\WindInput.cs"
+"src\DDTDesktop\ServerList.cs"
 "src\DDTDesktop\RightTabs.cs"
+"src\DDTDesktop\UpdateCheck.cs"
 "src\DDTDesktop\AutoPassPanel.cs"

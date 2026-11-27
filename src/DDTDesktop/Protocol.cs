@@ -1,4 +1,4 @@
-// 多平台登录协议实现（完整逆向 + 实测验证）
+﻿// 多平台登录协议实现（完整逆向 + 实测验证）
 // 平台：7road / 7road经典 / 4399 / 7k7k（共用 ddtgn-login.7road.net，路径与 KEY 不同）
 // 文档: docs/protocol.md
 using System;
@@ -119,6 +119,12 @@ namespace DDTDesktop
                 result.Message = "响应解析失败: " + ex.Message;
             }
             return result;
+        }
+
+        /// <summary>供外部模块用的登录服 GET（直连 IP + Host 头）</summary>
+        public static string HttpGet(string url)
+        {
+            return HttpGetWithHostHeader(url, LoginHost);
         }
 
         // 直连 IP + Host 头（绕过 hosts/DNS，也支持未来服务器迁移）

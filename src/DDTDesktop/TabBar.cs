@@ -30,6 +30,7 @@ namespace DDTDesktop
         Timer _animTimer;
 
         // 窗口控制按钮（合并进标题栏：右侧依次 最小化 / 尺寸切换 / 关闭）
+        readonly IconButton _updBtn = new IconButton();     // 有新版本时显示「新」徽标
         readonly IconButton _speedBtn = new IconButton();   // 加速（弹出倍速滑块）
         readonly IconButton _toolBtn = new IconButton();    // 工具箱（备忘录等）
         readonly IconButton _setBtn = new IconButton();
@@ -77,7 +78,18 @@ namespace DDTDesktop
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
             Cursor = Cursors.Hand;
 
-            foreach (var b in new[] { _speedBtn, _toolBtn, _setBtn, _minBtn, _sizeBtn, _closeBtn })
+            _updBtn.Size = new Size(34, 28);
+            _updBtn.Text = "新";
+            _updBtn.Visible = false;
+            _updBtn.Click += delegate
+            {
+                if (_updUrl.Length > 0)
+                {
+                    try { System.Diagnostics.Process.Start(_updUrl); } catch { }
+                }
+            };
+
+            foreach (var b in new[] { _updBtn, _speedBtn, _toolBtn, _setBtn, _minBtn, _sizeBtn, _closeBtn })
             {
                 b.FlatStyle = FlatStyle.Flat;
                 b.FlatAppearance.BorderSize = 0;
@@ -89,6 +101,7 @@ namespace DDTDesktop
                 b.Size = new Size(36, 28);
                 Controls.Add(b);
             }
+            _updBtn.Font = new Font("Microsoft YaHei UI", 8.5F, FontStyle.Bold);  // 循环统一设了 MDL2，中文字体要覆盖回来
             _setBtn.Text = "\uE713";   // Setting（齿轮）
             _minBtn.Text = "\uE921";   // ChromeMinimize
             _sizeBtn.Text = "\uE922";  // ChromeMaximize
@@ -122,6 +135,7 @@ namespace DDTDesktop
             _toolBtn.Location = new Point(right - 188, 6);  // 工具箱在设置左侧
             _speedBtn.Size = new Size(46, 28);
             _speedBtn.Location = new Point(right - 242, 6); // 加速在工具箱左侧
+            _updBtn.Location = new Point(right - 280, 6);   // 更新徽标在加速左侧
         }
 
         double _speed = 1.0;
@@ -281,6 +295,23 @@ namespace DDTDesktop
         }
 
         /// <summary>同步尺寸切换图标：完整窗口显示「还原」，最小窗口显示「最大化」</summary>
+        /// <summary>有新版本：标题栏出现「新」徽标，点击打开下载页</summary>
+        public void ShowUpdateBadge(string version, string url)
+        {
+            _updUrl = url ?? "";
+            _updBtn.Text = "新";
+            _updBtn.ForeColor = Color.FromArgb(255, 130, 90);
+            _updBtn.Visible = true;
+            LayoutWindowButtons();
+        }
+
+        public void ClearUpdateBadge()
+        {
+            _updBtn.Visible = false;
+        }
+
+        string _updUrl = "";
+
         public void SetFullscreen(bool full)
         {
             _sizeBtn.Text = full ? "\uE923" : "\uE922";

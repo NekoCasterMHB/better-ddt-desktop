@@ -323,6 +323,34 @@ namespace DDTDesktop
                 SetWindowMode(full);
             }
             catch { }
+            CheckUpdateInBackground();
+        }
+
+        /// <summary>启动后检查更新：12 小时内查过直接用缓存；有新版本在标题栏亮「新」徽标</summary>
+        void CheckUpdateInBackground()
+        {
+            try
+            {
+                var cached = UpdateCheck.RecentCache();
+                if (cached != null)
+                {
+                    if (cached.HasNew) _tabBar.ShowUpdateBadge(cached.Latest, cached.Url);
+                    return;
+                }
+                UpdateCheck.CheckAsync(delegate (UpdateInfo r)
+                {
+                    try
+                    {
+                        if (!IsHandleCreated || IsDisposed) return;
+                        BeginInvoke((Action)delegate
+                        {
+                            if (r.HasNew) _tabBar.ShowUpdateBadge(r.Latest, r.Url);
+                        });
+                    }
+                    catch { }
+                });
+            }
+            catch { }
         }
 
         void OpenGameTab(string user, string url, string note)

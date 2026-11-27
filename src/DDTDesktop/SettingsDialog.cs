@@ -383,7 +383,67 @@ namespace DDTDesktop
                 try { System.Diagnostics.Process.Start(AppInfo.RepoUrl); } catch { }
             };
             page.Controls.Add(link);
-            y += 30;
+            y += 34;
+
+            // 检查更新（Gitee 镜像 / GitHub API 级联，失败静默）
+            var updBtn = new Button
+            {
+                Text = "检查更新",
+                Size = new Size(110, 28),
+                Location = new Point(28, y),
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Theme.Card,
+                ForeColor = Theme.TextMain,
+                Font = new Font("Segoe UI", 9.5F),
+                Cursor = Cursors.Hand,
+            };
+            updBtn.FlatAppearance.BorderSize = 0;
+            page.Controls.Add(updBtn);
+
+            var updResult = new Label
+            {
+                Text = "当前 v" + AppInfo.Version,
+                ForeColor = Theme.TextDim,
+                Font = new Font("Segoe UI", 9F),
+                Location = new Point(150, y + 5),
+                AutoSize = true,
+            };
+            page.Controls.Add(updResult);
+            y += 40;
+
+            updBtn.Click += delegate
+            {
+                updBtn.Enabled = false;
+                updResult.Text = "检查中…";
+                UpdateCheck.CheckAsync(delegate (UpdateInfo r)
+                {
+                    try
+                    {
+                        BeginInvoke((Action)delegate
+                        {
+                            updBtn.Enabled = true;
+                            if (!r.Checked)
+                            {
+                                updResult.Text = "检查失败（不影响使用，稍后再试）";
+                                updResult.ForeColor = Theme.Err;
+                                return;
+                            }
+                            if (r.HasNew)
+                            {
+                                updResult.Text = "发现新版本 v" + r.Latest + "，正在打开下载页…";
+                                updResult.ForeColor = Theme.AccentHover;
+                                try { System.Diagnostics.Process.Start(r.Url); } catch { }
+                            }
+                            else
+                            {
+                                updResult.Text = "已是最新版本 v" + r.Latest;
+                                updResult.ForeColor = Theme.TextDim;
+                            }
+                        });
+                    }
+                    catch { }
+                });
+            };
 
             var disc = new Label
             {
