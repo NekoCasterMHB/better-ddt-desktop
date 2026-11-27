@@ -205,17 +205,23 @@ namespace DDTDesktop
                         }
                         if (info != null && info.Ok)
                         {
-                            // 自动识别成功：用框宽当标定，并在图上画 1px 红线供核对
+                            // 自动识别成功：用框宽当标定，并在图上画绿线（面板）/红线（取景框）供核对
+                            // 注意 BoxRect 是全截图坐标，要换算到 ROI（面板）坐标
                             _screenPx = info.BoxWidth;
                             _map.PxPerUnit = _screenPx / 10.0;
-                            _map.BoxRect = info.BoxRect;
+                            _map.BoxRect = new RectangleF(info.BoxRect.X - info.Roi.X, info.BoxRect.Y - info.Roi.Y,
+                                                          info.BoxRect.Width, info.BoxRect.Height);
                             _map.HasBox = true;
+                            _map.PanelRect = new RectangleF(info.Panel.X - info.Roi.X, info.Panel.Y - info.Roi.Y,
+                                                            info.Panel.Width, info.Panel.Height);
+                            _map.HasPanel = true;
                             _map.Invalidate();
-                            _step.Text = "点两个圆点选发射/目标（红线=识别到的取景框）";
+                            _step.Text = "点两个圆点选发射/目标（绿线=小地图面板，红线=取景框）";
                         }
                         else
                         {
                             _map.HasBox = false;
+                            _map.HasPanel = false;
                             _step.Text = "没识别到取景框，按默认 126px 估算";
                         }
                         SetStepButton(_pickBtn, true);

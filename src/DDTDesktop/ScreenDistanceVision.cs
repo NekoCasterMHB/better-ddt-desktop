@@ -44,7 +44,7 @@ namespace DDTDesktop
             if (px == null) { r.Error = "读取像素失败"; return r; }
 
             Rectangle panel;
-            if (!FindPanel(px, w, h, out panel))
+            if (!FindPanelByOrigin(px, w, h, out panel) && !FindPanel(px, w, h, out panel))
             {
                 r.Error = "没找到小地图面板（#666666 边框）";
                 return r;
@@ -75,7 +75,41 @@ namespace DDTDesktop
             return r;
         }
 
-        /// <summary>面板：第一条足够长的 #666666 横线为顶边，长度即宽度，右端向下扫得高度</summary>
+        /// <summary>
+        /// 面板定位（用户指定的固定原点法）：
+        ///   小窗口（1000×600）原点 = (998, 24)，大窗口（1600×900）原点 = (1298, 174)
+        /// 从原点向左水平扫、向下垂直扫 #666666 连续像素，直到断开 → 得到宽高。
+        /// 先按截图尺寸判断当前窗口大小再选原点；失败退回全图扫描（FindPanel）。
+        /// </summary>
+        static bool FindPanelByOrigin(byte[] px, int w, int h, out Rectangle panel)
+        {
+            panel = Rectangle.Empty;
+            Point o = w < 1300 ? new Point(998, 24) : new Point(1298, 174);
+            if (o.X >= w || o.Y >= h) return false;
+
+            // 从原点向左水平扫：#666666 连续像素（允许 1px 抗锯齿断点）
+            int width = 0, gap = 0;
+            for (int x = o.X; x >= 0 && gap <= 1; x--)
+            {
+                if (IsGray(px, w, x, o.Y, PanelGray)) { gap = 0; width = o.X - x + 1; }
+                else gap++;
+            }
+
+            // 从原点向下垂直扫
+            int height = 0; gap = 0;
+            for (int y = o.Y; y < h && gap <= 1; y++)
+            {
+                if (IsGray(px, w, o.X, y, PanelGray)) { gap = 0; height = y - o.Y + 1; }
+                else gap++;
+            }
+
+            // 合理性：实测面板约 209×95
+            if (width < 150 || width > 300 || height < 50 || height > 150) return false;
+            panel = new Rectangle(o.X - width + 1, o.Y, width, height);
+            return true;
+        }
+
+        /// <summary>面板：第一条足够长的 #666666 横线为顶边，长度即宽度，右端向下扫得高度（兜底方案）</summary>
         static bool FindPanel(byte[] px, int w, int h, out Rectangle panel)
         {
             panel = Rectangle.Empty;

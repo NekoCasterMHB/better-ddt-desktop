@@ -23,10 +23,11 @@ namespace DDTDesktop
         };
 
         // 各角度打法的力度表（1~20 距）
+        //   T30/T65 采用社区通行表（Mikasa1997/ddtCalculator 等多个来源一致）
         static readonly double[] T20 = { 10, 19, 25, 30, 36, 40, 44, 48, 51, 54, 57, 60, 63, 66, 69, 72, 74, 76, 78, 80 };
-        static readonly double[] T30 = { 14, 20, 24.7, 28.7, 32.3, 35.7, 38.8, 41.8, 44.7, 47.5, 50.2, 52.8, 55.3, 57.9, 60.3, 62.7, 65.7, 67.5, 69.8, 72.1 };
+        static readonly double[] T30 = { 14, 20, 25, 29, 32, 36, 39, 42, 45, 48, 50, 53, 55, 58, 60, 63, 65, 67, 69, 71 };
         static readonly double[] T50 = { 14.1, 20.1, 24.8, 28.8, 32.5, 35.9, 39.0, 42.0, 44.9, 48.3, 50.5, 53.0, 55.5, 58.0, 60.5, 63.0, 65.5, 68.0, 70.0, 72.5 };
-        static readonly double[] T65 = { 13.0, 21.0, 26.0, 31.5, 37.0, 41.0, 44.0, 48.5, 53.0, 56.0, 58.0, 61.0, 64.0, 67.0, 70.0, 73.0, 76.0, 79.0, 82.0, 85.0 };
+        static readonly double[] T65 = { 13, 21, 27, 32, 37, 41, 45, 49, 53, 56, 59.5, 63, 66, 69, 72, 75, 78, 81, 83.5, 86.5 };
 
         /// <summary>查表（按 1~20 距线性插值，超范围取端点）</summary>
         static double Table(double[] t, double dist)
@@ -36,6 +37,20 @@ namespace DDTDesktop
             int i = (int)Math.Floor(dist);
             double frac = dist - i;
             return t[i - 1] + (t[i] - t[i - 1]) * frac;
+        }
+
+        /// <summary>
+        /// 小数风力修正：角度按 round(风×系数) 取整后，剩余的小数部分折算成力度。
+        /// 经验规则：0.2 风 ≈ 1 力（高抛用 0.1 风 ≈ 1 力）。顺风减力、逆风加力。
+        /// 返回带符号的力度修正量（直接加到表值上）。
+        /// </summary>
+        static double WindFractionPower(double wind, double anglePerWind, bool downwind, double powerPerWind)
+        {
+            double wa = wind * anglePerWind;
+            double rem = wa - Math.Round(wa);
+            if (Math.Abs(rem) < 0.001) return 0;
+            double adj = Math.Round(Math.Abs(rem) * powerPerWind);
+            return downwind ? -adj : adj;
         }
 
         /// <summary>按打法给出建议角度/力度</summary>
@@ -54,43 +69,43 @@ namespace DDTDesktop
                     break;
 
                 case "30度":
-                    a.Angle = 30 + wind;
-                    // 高差按屏距折算：低打高加距离，高打低减距离
+                    // 社区通行打法：定角变力——角度恒 30，风力直接折算成力度（顺风减、逆风加）
+                    a.Angle = 30;
                     a.EffectiveDistance = dist + height;
-                    a.Power = Table(T30, a.EffectiveDistance);
-                    a.Note = "30 度：角度 = 30 + 风力，高差折算成屏距";
+                    a.Power = Table(T30, a.EffectiveDistance) - wind;
+                    a.Note = "30 度：定角变力，力度 = 表值 − 风力（顺风减、逆风加），高差折算成屏距";
                     break;
 
                 case "50度":
                     a.Angle = 50 + wind * 2;
                     a.EffectiveDistance = dist + height;
-                    a.Power = Table(T50, a.EffectiveDistance);
-                    a.Note = "50 度：角度 = 50 + 风力×2，高差折算成屏距";
+                    a.Power = Table(T50, a.EffectiveDistance) + WindFractionPower(wind, 2, wind > 0, 5);
+                    a.Note = "50 度：角度 = 50 + 风力×2，余数风按 0.2风=1力 修正力度";
                     break;
 
                 case "65度":
-                    a.Angle = 65 + wind * 2;
+                    a.Angle = 65 + wind * 2.3;   // 65度对风更敏感，系数 1.15×2
                     a.EffectiveDistance = dist + height;
-                    a.Power = Table(T65, a.EffectiveDistance);
-                    a.Note = "65 度：角度 = 65 + 风力×2，低打高 +高差、高打低 −高差";
+                    a.Power = Table(T65, a.EffectiveDistance) + WindFractionPower(wind, 2.3, wind > 0, 5);
+                    a.Note = "65 度：角度 = 65 + 风力×2.3，余数风按 0.2风=1力 修正；低打高 +高差";
                     break;
 
                 case "高抛":
                     a.Angle = 90 - dist - height / 2 + wind * 2;
-                    a.Power = 95;
-                    a.Note = "高抛：90 − 屏距 − 高差/2 + 风力×2，力度 95（平地约 90~95）";
+                    a.Power = 95 + WindFractionPower(wind, 2, wind > 0, 10);
+                    a.Note = "高抛：90 − 屏距 − 高差/2 + 风力×2，力度 95；余数风按 0.1风=1力 修正";
                     break;
 
                 case "半抛":
                     a.Angle = 90 - dist * 2 - height / 2 + wind * 2;
-                    a.Power = 60;
-                    a.Note = "半抛：90 − 屏距×2 − 高差/2 + 风力×2，力度 60；高差也可用加力替代";
+                    a.Power = 60 + WindFractionPower(wind, 2, wind > 0, 10);
+                    a.Note = "半抛：90 − 屏距×2 − 高差/2 + 风力×2，力度 60；余数风按 0.1风=1力 修正";
                     break;
 
                 case "小抛":
                     a.Angle = 90 - dist + wind * 2;
-                    a.Power = 41;
-                    a.Note = "小抛：90 − 屏距 + 风力×2，力度 41（适合 5 距内）";
+                    a.Power = 41 + WindFractionPower(wind, 2, wind > 0, 10);
+                    a.Note = "小抛：90 − 屏距 + 风力×2，力度 41；余数风按 0.1风=1力 修正（适合 5 距内）";
                     break;
 
                 case "反高抛":

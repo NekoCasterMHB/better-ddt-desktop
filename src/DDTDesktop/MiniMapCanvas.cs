@@ -17,6 +17,9 @@ namespace DDTDesktop
         public RectangleF BoxRect;      // 自动识别到的取景框（ROI 坐标），画红线核对
         public bool HasBox;
 
+        public RectangleF PanelRect;    // 识别到的小地图面板（ROI 坐标），画绿线核对
+        public bool HasPanel;
+
         public bool HasImage { get { return _img != null; } }
 
         public PointF RedPt, BluePt;    // 识别到的红/蓝点中心（图像坐标）
@@ -177,6 +180,15 @@ namespace DDTDesktop
             g.DrawImage(_img, _fit);
 
             DrawGrid(g);
+
+            // 识别到的小地图面板：1px 绿线（外扩 1px，避免被图像边缘盖住）
+            if (HasPanel)
+            {
+                var pf = new RectangleF(_fit.X + (float)(PanelRect.X * _scale) - 1, _fit.Y + (float)(PanelRect.Y * _scale) - 1,
+                                        (float)(PanelRect.Width * _scale) + 2, (float)(PanelRect.Height * _scale) + 2);
+                using (var pen = new Pen(Color.FromArgb(80, 220, 90), 1f))
+                    g.DrawRectangle(pen, pf.X, pf.Y, pf.Width, pf.Height);
+            }
 
             // 自动识别到的取景框：1px 红线，用来核对识别是否准确
             if (HasBox)
