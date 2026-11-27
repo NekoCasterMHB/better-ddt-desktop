@@ -1,5 +1,5 @@
-﻿// 版本更新检测：唯一源 = Gitee 镜像仓库的 version.json（大陆稳定可达，匿名可读）
-//   检查失败 → 静默；结果缓存 Data\update.xml，12 小时内不重复请求
+﻿// 版本更新检测：源顺序 = 自建 Worker（ddt-update.orange-trees.com，大陆直连）→ Gitee 镜像（兜底）
+//   全部失败 → 静默；结果缓存 Data\update.xml，12 小时内不重复请求
 using System;
 using System.IO;
 using System.Net;
@@ -21,6 +21,7 @@ namespace DDTDesktop
 
     public static class UpdateCheck
     {
+        const string WorkerApi = "https://ddt-update.orange-trees.com/version";
         const string GiteeApi = "https://gitee.com/api/v5/repos/rukann/better-ddt-desktop/contents/version.json";
 
         static string CachePath { get { return Paths.Data("update.xml"); } }
@@ -74,8 +75,15 @@ namespace DDTDesktop
             var r = new UpdateInfo { CheckedAt = DateTime.Now };
 
             string version = "", url = "", notes = "";
-            try { ParseGitee(GitGet(GiteeApi), ref version, ref url, ref notes); }
-            catch (Exception ex) { r.Error = "Gitee: " + ex.Message; }
+            string err = "";
+            try { ParseWorker(GitGet(WorkerApi), ref version, ref url, ref notes); }
+            catch (Exception ex) { err = "Worker: " + ex.Message; }
+
+            if (version.Length == 0)
+            {
+                try { ParseGitee(GitGet(GiteeApi), ref version, ref url, ref notes); }
+                catch (Exception ex) { r.Error = err + " / Gitee: " + ex.Message; }
+            }
 
             r.Checked = true;
             r.Latest = version;
@@ -91,6 +99,16 @@ namespace DDTDesktop
         }
 
         // ---------- 解析 ----------
+        /// <summary>自建 Worker 的 /version：普通 JSON（非 base64）</summary>
+        static void ParseWorker(string json, ref string version, ref string url, ref string notes)
+        {
+            var v = System.Text.RegularExpressions.Regex.Match(json, "\"version\"\\s*:\\s*\"([^\"]+)\"");
+            if (!v.Success) throw new Exception("响应里没有 version");
+            version = v.Groups[1].Value.TrimStart('v', 'V');
+            var u = System.Text.RegularExpressions.Regex.Match(json, "\"url\"\\s*:\\s*\"([^\"]+)\"");
+            url = u.Success ? u.Groups[1].Value : "";
+        }
+
         static void ParseGitee(string json, ref string version, ref string url, ref string notes)
         {
             var b64 = System.Text.RegularExpressions.Regex.Match(json, "\"content\"\\s*:\\s*\"([^\"]+)\"");

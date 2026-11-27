@@ -1,0 +1,23 @@
+name = "better-ddt-updates"
+main = "src/index.js"
+compatibility_date = "2024-09-01"
+
+# R2 存储桶：存放安装包本体 + meta/latest.json（版本元信息）
+# 先创建：npx wrangler r2 bucket create better-ddt-releases
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "better-ddt-releases"
+
+# 绑定自定义域名（大陆可达的关键：workers.dev 被墙，自定义域走 Cloudflare 全球节点）
+# 先在 Cloudflare 控制台把域名接入（NS 方式），然后二选一：
+#   a) wrangler deploy 时会按 routes 自动绑定（需要域名已在同一账号）
+#   b) 或在 控制台 → Workers → better-ddt-updates → Settings → Domains & Routes 手动添加
+# 把 your-domain.com 换成你自己的域名：
+routes = [
+  { pattern = "ddt-update.orange-trees.com", custom_domain = true }
+]
+
+# 上传/改版本的鉴权 token（部署前先设置：
+#   npx wrangler secret put UPLOADER_TOKEN
+[[vars]]
+APP = "Better DDT Desktop"
