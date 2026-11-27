@@ -1,0 +1,74 @@
+name: Release
+
+# 触发方式：
+#   · 推一个版本 tag（如 v0.8.0）→ 自动构建 + 发布 Release
+#   · 也可以在 Actions 页面手动运行，产物挂到自动创建的 tag 上
+on:
+  push:
+    tags:
+      - "v*"
+      - "V*"
+  workflow_dispatch:
+
+permissions:
+  contents: write   # softprops/action-gh-release 需要写 Release
+
+jobs:
+  build-portable:
+    runs-on: windows-2022
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 拉取构建依赖（CefSharp 87 / CEF 87）
+        shell: pwsh
+        run: ./tools/fetch-deps.ps1
+
+      - name: 准备 Python + Zig（编译 speedhook32.dll）
+        shell: pwsh
+        run: |
+          python -m pip install --quiet --disable-pip-version-check ziglang
+          python -m ziglang version
+
+      - name: 编译 speedhook32.dll（免杀速注入模块）
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/build | Out-Null
+          python -m ziglang cc -target x86-windows-gnu -shared -O2 -o dist/build/speedhook32.dll src/native/speedhook.c
+          if (-not (Test-Path dist/build/speedhook32.dll)) { throw "speedhook32.dll 编译失败" }
+
+      - name: 编译客户端（csc / x86 / winexe）
+        shell: pwsh
+        run: |
+          $csc = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          & $csc -nologo -target:winexe -platform:x86 -out:dist/build/DDTDesktop.exe "@build/sources.rsp"
+          if ($LASTEXITCODE -ne 0) { throw "csc 编译失败" }
+          if (-not (Test-Path dist/build/DDTDesktop.exe)) { throw "没有产出 exe" }
+
+      - name: 组装免安装便携包
+        shell: pwsh
+        run: ./tools/package-portable.ps1
+
+      - name: 上传工作流产物（手动运行时也能下载）
+        uses: actions/upload-artifact@v4
+        with:
+          name: portable-zip
+          path: dist/release/*.zip
+          if-no-files-found: error
+
+      - name: 发布到 GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/release/*.zip
+          generate_release_notes: true
+          body: |
+            ## 免安装版
+
+            下载 `BetterDDTDesktop-*-portable.zip`，解压后双击 `DDTDesktop.exe`。
+
+            **使用前请按包内 `使用说明.txt` 准备：**
+            - 32 位 PPAPI Flash 26.0.0.151 → `flash/pepflashplayer.dll`（Adobe 版权，不随包分发）
+            - .NET Framework 4.8（Win10/11 自带）+ VC++ 2015-2022 x86 运行库
+
+            第三方非官方客户端，与游戏运营方无关，使用有账号风险，请自行评估。
