@@ -1,0 +1,505 @@
+﻿// 设置模态框：左侧窄分类（基础/战斗/快捷键）+ 右侧详情
+// 布局：右上角 × 关闭；无底部按钮；所有变更即时保存（自动生效）
+using System;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Windows.Forms;
+
+namespace DDTDesktop
+{
+    public class SettingsDialog : Form
+    {
+        const int NavW = 150;
+        const int HeadH = 56;
+
+        readonly string[] _cats = { "基础设置", "战斗设置", "快捷键", "关于" };
+        readonly FilterButton[] _navBtns;
+        readonly Panel[] _pages;
+        readonly IconButton _closeBtn = new IconButton();
+        int _selected = 0;
+        readonly Settings _s = Settings.Current;
+        int _nameClicks;              // 关于页连点项目名的次数（满 10 次解锁隐藏选项）
+        CheckBox _calcCheck;          // 隐藏选项：启用屏距计算工具
+
+        SettingsDialog()
+        {
+            AutoScaleMode = AutoScaleMode.None;
+            FormBorderStyle = FormBorderStyle.None;
+            StartPosition = FormStartPosition.CenterParent;
+            ClientSize = new Size(760, 480);
+            Padding = new Padding(1);           // 外边框留位
+            BackColor = Theme.Bg;
+            ShowInTaskbar = false;
+            KeyPreview = true;
+            DoubleBuffered = true;
+
+            // 右上角 ×
+            _closeBtn.Text = "\uE8BB"; // ChromeClose
+            _closeBtn.Font = new Font("Segoe MDL2 Assets", 10.5F);
+            _closeBtn.FlatStyle = FlatStyle.Flat;
+            _closeBtn.FlatAppearance.BorderSize = 0;
+            _closeBtn.FlatAppearance.MouseOverBackColor = Theme.CardHover;
+            _closeBtn.BackColor = Theme.Panel;
+            _closeBtn.ForeColor = Theme.TextDim;
+            _closeBtn.Cursor = Cursors.Hand;
+            _closeBtn.Size = new Size(32, 28);
+            _closeBtn.Location = new Point(ClientSize.Width - 44, 14);
+            _closeBtn.Click += delegate { Close(); };
+            _closeBtn.MouseEnter += delegate { _closeBtn.ForeColor = Theme.Err; };
+            _closeBtn.MouseLeave += delegate { _closeBtn.ForeColor = Theme.TextDim; };
+            Controls.Add(_closeBtn);
+
+            // 左侧分类
+            var nav = new Panel { BackColor = Theme.Panel, Location = new Point(1, 1), Size = new Size(NavW - 1, ClientSize.Height - 2) };
+            Controls.Add(nav);
+
+            _navBtns = new FilterButton[_cats.Length];
+            for (int i = 0; i < _cats.Length; i++)
+            {
+                var b = new FilterButton(_cats[i])
+                {
+                    Size = new Size(NavW - 20, 36),
+                    Location = new Point(10, 20 + i * 44),
+                    Font = new Font("Segoe UI", 10F),
+                    Checked = i == 0,
+                };
+                int idx = i;
+                b.Click += delegate { ShowCategory(idx); };
+                _navBtns[i] = b;
+                nav.Controls.Add(b);
+            }
+
+            // 右侧内容页（占满剩余高度）
+            _pages = new Panel[_cats.Length];
+            for (int i = 0; i < _cats.Length; i++)
+            {
+                var page = new Panel
+                {
+                    BackColor = Theme.Bg,
+                    Location = new Point(NavW + 1, HeadH + 1),
+                    Size = new Size(ClientSize.Width - NavW - 2, ClientSize.Height - HeadH - 2),
+                };
+                _pages[i] = page;
+                Controls.Add(page);
+            }
+            BuildBasicPage(_pages[0]);
+            BuildBattlePage(_pages[1]);
+            BuildHotkeyPage(_pages[2]);
+            BuildAboutPage(_pages[3]);
+
+            ShowCategory(0);
+        }
+
+        /// <summary>窗口模式立即生效（主窗体同时会把"上次尺寸"记下来）</summary>
+        void ApplyWindowMode(bool full)
+        {
+            var mf = Owner as MainForm;
+            if (mf != null) { try { mf.SetWindowMode(full); } catch { } }
+        }
+
+        void Persist()
+        {
+            try { _s.Save(); } catch { }
+        }
+
+        void ShowCategory(int idx)
+        {
+            _selected = idx;
+            for (int i = 0; i < _cats.Length; i++)
+            {
+                _navBtns[i].Checked = i == idx;
+                if (i == idx) _pages[i].BringToFront();
+                _pages[i].Visible = i == idx;
+            }
+            Invalidate();
+        }
+
+        void BuildBasicPage(Panel page)
+        {
+            int y = 16;
+            Title(page, "启动与窗口", ref y);
+
+            RowLabel(page, "默认窗口模式", y);
+            var radMin = new RadioButton { Text = "最小窗口", ForeColor = Theme.TextMain, Location = new Point(180, y), AutoSize = true };
+            var radFull = new RadioButton { Text = "完整窗口", ForeColor = Theme.TextMain, Location = new Point(180, y + 26), AutoSize = true };
+            radMin.Checked = !_s.DefaultFullscreen;
+            radFull.Checked = _s.DefaultFullscreen;
+            radMin.CheckedChanged += delegate { if (radMin.Checked) { _s.DefaultFullscreen = false; Persist(); ApplyWindowMode(false); } };
+            radFull.CheckedChanged += delegate { if (radFull.Checked) { _s.DefaultFullscreen = true; Persist(); ApplyWindowMode(true); } };
+            page.Controls.Add(radMin);
+            page.Controls.Add(radFull);
+            y += 62;
+
+            var winTip = new Label
+            {
+                Text = "下次启动会自动沿用上次关闭时的窗口尺寸；这里只是首次启动的默认值。",
+                ForeColor = Theme.TextDim,
+                Font = new Font("Segoe UI", 9F),
+                Location = new Point(28, y),
+                Size = new Size(540, 20),
+            };
+            page.Controls.Add(winTip);
+            y += 28;
+
+            Title(page, "账号工作台", ref y);
+
+            RowLabel(page, "账号排序", y);
+            var sort = new ComboBox
+            {
+                Location = new Point(180, y - 4),
+                Size = new Size(260, 28),
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                Font = new Font("Segoe UI", 10F),
+            };
+            sort.Items.Add("上次启动时间");
+            sort.Items.Add("账号名称");
+            sort.SelectedIndex = _s.SortByLastUsed ? 0 : 1;
+            sort.SelectedIndexChanged += delegate { _s.SortByLastUsed = sort.SelectedIndex == 0; Persist(); };
+            page.Controls.Add(sort);
+            y += 40;
+
+            Check(page, "关闭游戏标签前二次确认", y, _s.ConfirmCloseTab, delegate (bool v) { _s.ConfirmCloseTab = v; Persist(); });
+            y += 34;
+            Check(page, "新游戏标签默认静音", y, _s.DefaultMute, delegate (bool v) { _s.DefaultMute = v; Persist(); });
+            y += 34;
+            Check(page, "多开时自动静音非当前标签", y, _s.AutoMuteOnMultiOpen,
+                delegate (bool v) { _s.AutoMuteOnMultiOpen = v; Persist(); });
+            y += 34;
+            Check(page, "刷新游戏前二次确认", y, _s.ConfirmReload, delegate (bool v) { _s.ConfirmReload = v; Persist(); });
+            y += 34;
+            Check(page, "F11 快捷切换窗口尺寸", y, _s.F11Enabled, delegate (bool v) { _s.F11Enabled = v; Persist(); });
+            y += 34;
+            RowLabel(page, "截图保存目录", y);
+            var shotPath = new TextBox
+            {
+                Location = new Point(180, y - 2),
+                Size = new Size(300, 26),
+                Font = new Font("Segoe UI", 9.5F),
+                BorderStyle = BorderStyle.FixedSingle,
+                Text = _s.ShotPath ?? "",
+            };
+            var browse = new Button
+            {
+                Text = "浏览",
+                Location = new Point(486, y - 3),
+                Size = new Size(52, 26),
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Theme.Card,
+                ForeColor = Theme.TextMain,
+            };
+            browse.FlatAppearance.BorderSize = 0;
+            shotPath.TextChanged += delegate { _s.ShotPath = shotPath.Text.Trim(); Persist(); shotPath.Text = _s.ShotPath; };
+            browse.Click += delegate
+            {
+                using (var dlg = new FolderBrowserDialog())
+                {
+                    dlg.Description = "选择截图保存目录（留空 = 安装目录下的 Screenshots 文件夹）";
+                    if (dlg.ShowDialog() == DialogResult.OK) shotPath.Text = dlg.SelectedPath;
+                }
+            };
+            page.Controls.Add(shotPath);
+            page.Controls.Add(browse);
+            y += 40;
+
+            Check(page, "登录后卡片显示「启动中」", y, _s.ShowStartingHint,
+                delegate (bool v) { _s.ShowStartingHint = v; Persist(); });
+        }
+
+        void BuildBattlePage(Panel page)
+        {
+            int y = 16;
+            Title(page, "游戏内行为", ref y);
+
+            Check(page, "屏蔽游戏内弹窗", y, _s.BlockPopups, delegate (bool v) { _s.BlockPopups = v; Persist(); });
+            y += 34;
+            Check(page, "回合开始时自动切到对应账号标签", y, _s.AutoSwitchOnTurn,
+                delegate (bool v) { _s.AutoSwitchOnTurn = v; Persist(); });
+            y += 34;
+            Check(page, "回合切换时把客户端置顶", y, _s.BringToFrontOnTurn,
+                delegate (bool v) { _s.BringToFrontOnTurn = v; Persist(); });
+            y += 40;
+
+            var tip = new Label
+            {
+                Text = "说明：弹窗屏蔽针对游戏内 window.open 类页面，游戏主画面不受影响。" +
+                       "回合自动切换读取游戏改写的浏览器页面标题（轮到你出手了），不需要抓包、不需要截图，也不占 CPU；同一回合只触发一次。",
+                ForeColor = Theme.TextDim,
+                Font = new Font("Segoe UI", 9F),
+                AutoSize = false,
+                Location = new Point(28, y + 4),
+                Size = new Size(540, 58),
+            };
+            page.Controls.Add(tip);
+        }
+
+        void BuildHotkeyPage(Panel page)
+        {
+            int y = 16;
+            Title(page, "全局热键", ref y);
+
+            HotkeyRow(page, "老板键：静音并隐藏启动器", ref y, _s.BossKey, delegate (string k) { _s.BossKey = k; Persist(); });
+            HotkeyRow(page, "上一个游戏标签", ref y, _s.PrevTabKey, delegate (string k) { _s.PrevTabKey = k; Persist(); });
+            HotkeyRow(page, "下一个游戏标签", ref y, _s.NextTabKey, delegate (string k) { _s.NextTabKey = k; Persist(); });
+            HotkeyRow(page, "截图（保存当前画面）", ref y, _s.ShotKey, delegate (string k) { _s.ShotKey = k; Persist(); });
+
+            var tip = new Label
+            {
+                Text = "用法：点击右侧输入框后直接按下想要的按键（支持 Ctrl / Alt / Shift 组合）；Backspace 清空。修改后关闭本窗口即重新注册。",
+                ForeColor = Theme.TextDim,
+                Font = new Font("Segoe UI", 9F),
+                Location = new Point(44, y + 16),
+                Size = new Size(540, 60),
+            };
+            page.Controls.Add(tip);
+        }
+
+        void HotkeyRow(Panel page, string label, ref int y, string value, Action<string> onChange)
+        {
+            var l = new Label
+            {
+                Text = label,
+                ForeColor = Theme.TextMain,
+                Font = new Font("Segoe UI", 10F),
+                Location = new Point(44, y + 4),
+                AutoSize = true,
+            };
+            page.Controls.Add(l);
+
+            var tb = new TextBox
+            {
+                Text = value ?? "",
+                ReadOnly = true,
+                ShortcutsEnabled = false,
+                Location = new Point(320, y),
+                Size = new Size(200, 28),
+                Font = new Font("Segoe UI", 10F),
+                TextAlign = HorizontalAlignment.Center,
+                BackColor = Color.White,
+            };
+            tb.KeyDown += delegate (object s2, KeyEventArgs ke)
+            {
+                ke.SuppressKeyPress = true;
+                ke.Handled = true;
+                if (ke.KeyCode == Keys.Back) { tb.Text = ""; onChange(""); return; }
+                if (ke.KeyCode == Keys.ControlKey || ke.KeyCode == Keys.ShiftKey
+                    || ke.KeyCode == Keys.Menu || ke.KeyCode == Keys.None) return;
+                tb.Text = ke.KeyData.ToString();
+                onChange(ke.KeyData.ToString());
+            };
+            page.Controls.Add(tb);
+            y += 46;
+        }
+
+        /// <summary>关于：版本 / 亮点 / 技术栈 / 免责声明 / 项目地址</summary>
+        void BuildAboutPage(Panel page)
+        {
+            int y = 14;
+
+            var name = new Label
+            {
+                Text = AppInfo.DisplayName + "  v" + AppInfo.Version,
+                ForeColor = Theme.TextMain,
+                Font = new Font("Segoe UI", 14F, FontStyle.Bold),
+                Location = new Point(28, y),
+                AutoSize = true,
+            };
+            page.Controls.Add(name);
+            // 隐藏入口：连点项目名 10 次才显示「启用屏距计算工具」
+            // 注意必须同时接 Click 和 DoubleClick：连点太快时系统把第 2、4、6… 次点击
+            // 派发成 WM_LBUTTONDBLCLK，只接 Click 会有一半点不到（实测 10 次只记到 5 次）
+            EventHandler bump = delegate
+            {
+                if (_calcCheck != null && _calcCheck.Visible) return;
+                _nameClicks++;
+                if (_nameClicks < 10) return;
+                if (_calcCheck != null)
+                {
+                    _calcCheck.Visible = true;
+                    _calcCheck.BringToFront();
+                }
+            };
+            name.Click += bump;
+            name.DoubleClick += bump;
+            y += 38;
+
+            var tag = new Label
+            {
+                Text = AppInfo.Tagline,
+                ForeColor = Theme.TextDim,
+                Font = new Font("Segoe UI", 9.5F),
+                Location = new Point(28, y),
+                Size = new Size(540, 20),
+            };
+            page.Controls.Add(tag);
+            y += 34;
+
+            Title(page, "亮点功能", ref y);
+            string[] feats =
+            {
+                "· 多开免手切 —— 轮到哪个号出手，自动切到对应标签（读页面标题，后台标签同样生效）",
+                "· 多账号管理 —— 多渠道登录、备注、卡片双击登录、在线状态",
+                "· 老板键 —— 一键全部静音并隐藏窗口，再按恢复",
+                "· 智能声音控制 —— 多开只让当前标签发声，切到工作台保持原状态",
+            };
+            foreach (var f in feats)
+            {
+                var l = new Label
+                {
+                    Text = f,
+                    ForeColor = Theme.TextDim,
+                    Font = new Font("Segoe UI", 9F),
+                    Location = new Point(28, y),
+                    Size = new Size(560, 20),
+                };
+                page.Controls.Add(l);
+                y += 24;
+            }
+            y += 6;
+
+            Title(page, "技术栈", ref y);
+            var tech = new Label
+            {
+                Text = "C# / WinForms（自绘无边框界面） · CefSharp 87（Chromium 87 + PPAPI Flash 26）",
+                ForeColor = Theme.TextDim,
+                Font = new Font("Segoe UI", 9F),
+                Location = new Point(28, y),
+                Size = new Size(560, 20),
+            };
+            page.Controls.Add(tech);
+            y += 30;
+
+            var link = new LinkLabel
+            {
+                Text = AppInfo.RepoUrl,
+                ForeColor = Theme.AccentHover,
+                LinkColor = Theme.AccentHover,
+                ActiveLinkColor = Theme.Accent,
+                Font = new Font("Segoe UI", 9F),
+                Location = new Point(28, y),
+                AutoSize = true,
+            };
+            link.LinkClicked += delegate
+            {
+                try { System.Diagnostics.Process.Start(AppInfo.RepoUrl); } catch { }
+            };
+            page.Controls.Add(link);
+            y += 30;
+
+            var disc = new Label
+            {
+                Text = "本软件为第三方非官方客户端，与游戏运营方无关；不含任何游戏资源，仅供学习与个人使用。" +
+                       "使用第三方客户端存在账号风险，请自行评估。",
+                ForeColor = Theme.TextDim,
+                Font = new Font("Segoe UI", 9F),
+                Location = new Point(28, y),
+                Size = new Size(560, 40),
+            };
+            page.Controls.Add(disc);
+            y += 48;
+
+            // 隐藏选项（默认不可见）：连点上面的项目名 10 次出现；之前已启用过则直接可见
+            _calcCheck = new CheckBox
+            {
+                Text = "启用屏距计算工具（工具箱菜单中显示）",
+                ForeColor = Theme.TextMain,
+                Font = new Font("Segoe UI", 10F),
+                Location = new Point(28, y),
+                AutoSize = true,
+                Checked = _s.CalcEnabled,
+            };
+            _calcCheck.CheckedChanged += delegate { _s.CalcEnabled = _calcCheck.Checked; Persist(); };
+            page.Controls.Add(_calcCheck);
+            _calcCheck.Visible = _s.CalcEnabled;   // 加入 Controls 后会被改回可见，这里再压一次
+        }
+
+        void Title(Panel page, string text, ref int y)
+        {
+            var l = new Label
+            {
+                Text = text,
+                ForeColor = Theme.TextDim,
+                Font = new Font("Segoe UI", 9.5F, FontStyle.Bold),
+                Location = new Point(28, y),
+                AutoSize = true,
+            };
+            page.Controls.Add(l);
+            y += 32;
+        }
+
+        void RowLabel(Panel page, string text, int y)
+        {
+            var l = new Label
+            {
+                Text = text,
+                ForeColor = Theme.TextMain,
+                Font = new Font("Segoe UI", 10F),
+                Location = new Point(44, y + 2),
+                AutoSize = true,
+            };
+            page.Controls.Add(l);
+        }
+
+        void Check(Panel page, string text, int y, bool value, Action<bool> onChange)
+        {
+            var c = new CheckBox
+            {
+                Text = text,
+                ForeColor = Theme.TextMain,
+                Font = new Font("Segoe UI", 10F),
+                Location = new Point(44, y),
+                AutoSize = true,
+                Checked = value,
+            };
+            c.CheckedChanged += delegate { onChange(c.Checked); };
+            page.Controls.Add(c);
+        }
+
+        /// <summary>打开设置框：变更即时保存；关闭后由调用方统一应用(窗口模式/热键/静音)</summary>
+        public static void ShowSettings(IWin32Window owner)
+        {
+            using (var dlg = new SettingsDialog())
+                dlg.ShowDialog(owner);
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData == Keys.Escape) { Close(); return true; }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var b = new SolidBrush(Theme.Panel))
+                g.FillRectangle(b, 1, 1, Width - 2, HeadH - 1);
+            using (var b = new SolidBrush(Theme.TextMain))
+                g.DrawString("设置", new Font("Segoe UI", 13F, FontStyle.Bold), b, 22, 15);
+            using (var b = new SolidBrush(Theme.TextDim))
+                g.DrawString(_cats[_selected], new Font("Segoe UI", 10F), b, NavW + 24, 22);
+
+            using (var pen = new Pen(Theme.Border, 1))
+            {
+                // 标题下分隔线：只画在右侧内容区，不穿过标题
+                g.DrawLine(pen, NavW, HeadH, Width - 1, HeadH);
+                // 左栏竖分隔线：从标题栏下方开始
+                g.DrawLine(pen, NavW, HeadH, NavW, Height - 1);
+                // 整体外边框
+                g.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+            }
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == 0x84 /*WM_NCHITTEST*/)
+            {
+                base.WndProc(ref m);
+                if ((int)m.Result == 1)
+                    m.Result = (IntPtr)2;
+                return;
+            }
+            base.WndProc(ref m);
+        }
+    }
+}

@@ -1,0 +1,128 @@
+﻿// 客户端设置：Data/settings.xml 持久化
+using System;
+using System.IO;
+using System.Xml.Linq;
+
+namespace DDTDesktop
+{
+    public class Settings
+    {
+        public bool DefaultFullscreen;   // 首次启动的默认窗口模式：true=完整窗口
+        public double SpeedRatio = 1.0;    // 全局加速倍速（1.0~3.0，PoC 阶段由 tools/speed_hook.py 应用）
+        public string LastWindowMode = ""; // 上次关闭时的窗口尺寸："full" / "min"（空 = 没记录过）
+        public bool SortByLastUsed = true; // 账号排序：true=上次启动时间，false=账号名称
+        public bool ConfirmCloseTab = true; // 关闭标签前确认
+        public bool DefaultMute;          // 新游戏标签默认静音
+        public bool MuteNewTabs;
+        public string ShotKey = "F4";      // 截图快捷键
+        public string ShotPath = "";       // 截图保存目录（空 = 安装目录\Screenshots）          // 工作台的「关闭声音」开关：开启后新开标签一律静音
+        public bool BlockPopups = true;   // 屏蔽游戏内弹窗（活动/引导页）
+        public bool ConfirmReload = true; // 刷新游戏前确认
+        public bool F11Enabled = true;    // F11 切窗口尺寸
+        public bool AutoMuteOnMultiOpen = true; // 多开时自动静音非当前标签
+        public string BossKey = "F9";           // 老板键：全部静音
+        public string PrevTabKey = "F2";        // 上一个游戏标签
+        public string NextTabKey = "F3";        // 下一个游戏标签
+        public bool AutoSwitchOnTurn = true;    // 回合开始时自动切到对应标签（读页面标题）
+        public bool BringToFrontOnTurn = true;  // 回合自动切换时把客户端置顶/取消最小化
+        public bool ShowStartingHint;           // 登录后到标签就绪这段时间，在卡片上显示「启动中」
+        public bool CalcEnabled;                // 屏距计算工具（默认隐藏，关于页连点项目名 10 次后可开启）
+
+        static Settings _current;
+
+        public static Settings Current
+        {
+            get
+            {
+                if (_current == null) _current = Load();
+                return _current;
+            }
+            set { _current = value; }
+        }
+
+        static string FilePath
+        {
+            get
+            {
+                return Paths.Data("settings.xml");
+            }
+        }
+
+        public static Settings Load()
+        {
+            var s = new Settings();
+            try
+            {
+                if (File.Exists(FilePath))
+                {
+                    var el = XElement.Load(FilePath);
+                    s.DefaultFullscreen = Attr(el, "DefaultFullscreen", s.DefaultFullscreen);
+                    s.LastWindowMode = Str(el, "LastWindowMode", s.LastWindowMode);
+                    double sr;
+                    if (double.TryParse(Str(el, "SpeedRatio", "1"), out sr)) s.SpeedRatio = sr;
+                    s.SortByLastUsed = Attr(el, "SortByLastUsed", s.SortByLastUsed);
+                    s.ConfirmCloseTab = Attr(el, "ConfirmCloseTab", s.ConfirmCloseTab);
+                    s.DefaultMute = Attr(el, "DefaultMute", s.DefaultMute);
+                    s.MuteNewTabs = Attr(el, "MuteNewTabs", s.MuteNewTabs);
+                    s.ShotKey = Str(el, "ShotKey", s.ShotKey);
+                    s.ShotPath = Str(el, "ShotPath", s.ShotPath);
+                    s.BlockPopups = Attr(el, "BlockPopups", s.BlockPopups);
+                    s.ConfirmReload = Attr(el, "ConfirmReload", s.ConfirmReload);
+                    s.F11Enabled = Attr(el, "F11Enabled", s.F11Enabled);
+                    s.AutoMuteOnMultiOpen = Attr(el, "AutoMuteOnMultiOpen", s.AutoMuteOnMultiOpen);
+                    s.BossKey = Str(el, "BossKey", s.BossKey);
+                    s.PrevTabKey = Str(el, "PrevTabKey", s.PrevTabKey);
+                    s.NextTabKey = Str(el, "NextTabKey", s.NextTabKey);
+                    s.AutoSwitchOnTurn = Attr(el, "AutoSwitchOnTurn", s.AutoSwitchOnTurn);
+                    s.BringToFrontOnTurn = Attr(el, "BringToFrontOnTurn", s.BringToFrontOnTurn);
+                    s.ShowStartingHint = Attr(el, "ShowStartingHint", s.ShowStartingHint);
+                    s.CalcEnabled = Attr(el, "CalcEnabled", s.CalcEnabled);
+                }
+            }
+            catch { }
+            return s;
+        }
+
+        public void Save()
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
+                new XElement("Settings",
+                    new XAttribute("DefaultFullscreen", DefaultFullscreen),
+                    new XAttribute("LastWindowMode", LastWindowMode ?? ""),
+                    new XAttribute("SpeedRatio", SpeedRatio.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)),
+                    new XAttribute("SortByLastUsed", SortByLastUsed),
+                    new XAttribute("ConfirmCloseTab", ConfirmCloseTab),
+                    new XAttribute("DefaultMute", DefaultMute),
+                    new XAttribute("MuteNewTabs", MuteNewTabs),
+                    new XAttribute("ShotKey", ShotKey ?? "F4"),
+                    new XAttribute("ShotPath", ShotPath ?? ""),
+                    new XAttribute("BlockPopups", BlockPopups),
+                    new XAttribute("ConfirmReload", ConfirmReload),
+                    new XAttribute("F11Enabled", F11Enabled),
+                    new XAttribute("AutoMuteOnMultiOpen", AutoMuteOnMultiOpen),
+                    new XAttribute("BossKey", BossKey ?? ""),
+                    new XAttribute("PrevTabKey", PrevTabKey ?? ""),
+                    new XAttribute("NextTabKey", NextTabKey ?? ""),
+                    new XAttribute("AutoSwitchOnTurn", AutoSwitchOnTurn),
+                    new XAttribute("BringToFrontOnTurn", BringToFrontOnTurn),
+                    new XAttribute("ShowStartingHint", ShowStartingHint),
+                    new XAttribute("CalcEnabled", CalcEnabled)).Save(FilePath);
+            }
+            catch { }
+        }
+
+        static string Str(XElement el, string name, string def)
+        {
+            var v = (string)el.Attribute(name);
+            return v == null ? def : v;
+        }
+
+        static bool Attr(XElement el, string name, bool def)
+        {
+            var v = (string)el.Attribute(name);
+            return v == null ? def : v == "true";
+        }
+    }
+}

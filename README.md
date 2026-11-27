@@ -1,0 +1,181 @@
+# Better DDT Desktop
+
+> 更好的弹弹堂登陆器 —— **多开免手切**
+>
+> 项目主页：https://github.com/NekoCasterMHB/better-ddt-desktop
+
+用 C# + CefSharp 重写的第三方启动器，替代原版 Flash 客户端。内置多账号工作台与 Chrome 风格标签栏，最核心的一点是：**两个号同时在线打一场，轮到哪个号出手就自动切到它的标签，不用手动点。**
+
+![工作台](docs/screenshots/workbench.png)
+
+> 本项目为第三方非官方实现，与游戏运营方无关，不含任何游戏资源。
+
+---
+
+## 亮点
+
+### 多开免手切（核心）
+
+多开最烦的是"该我出手了但我还在另一个号的界面上"。这里做到了全自动：
+
+- 游戏在每个号轮到自己出手时会把**浏览器页面标题**改成「轮到你出手了」，并逐字滚动（到你出手了 / 你出手了 / 出手了 / 手了 / 了）；
+- 客户端监听 `document.title` 变化，命中动画的任意一帧即触发，**后台标签同样生效**；
+- 触发后立刻切到该账号的标签，可选同时把客户端置顶（老板模式期间不置顶、不弹窗）；
+- 一次出手只切一次：命中后置位，标题恢复成游戏名时才重新武装，不会来回跳。
+
+相比截图识别的方案，标题信号**零截图、零延迟、零误判**，不占 CPU。
+
+### 多账号管理
+
+- 多渠道登录：7road / 7road 经典 / 4399 / 7k7k
+- 账号卡片：双击直接登录、备注、在线状态、上次启动时间、「⋯」编辑 / 删除
+- 卡片可标记备注，**标签页直接用备注当标题**（两个小号一眼分清）
+- 登录请求在后台线程执行，不会卡界面
+
+### 老板键
+
+- 全局热键（默认 `F9`）：一键全部静音 + 隐藏窗口，再按恢复
+- 隐藏期间回合自动切换照常工作，但**不会**把窗口弹出来
+
+### 智能声音控制
+
+- 多开自动静音：只让当前活跃的标签发声
+- 切到工作台**不改变**静音状态，最后一个活跃的标签继续发声
+- 每个标签独立的音量开关，非活跃标签不显示音量/刷新图标（避免一排小图标糊在一起）
+- 自定义全局热键：上一个 / 下一个标签（默认 `F2` / `F3`），以及自定义老板键
+- 截图热键（默认 `F4`），保存目录可在设置里指定
+
+---
+
+## 其他功能
+
+| 分类 | 内容 |
+|---|---|
+| 窗口 | 两种尺寸：最小窗口（游戏 1:1，1000×600）/ 完整窗口（1600×900 背景图完整显示，不拉伸 Flash）；上次关闭时的尺寸会被记住；空白标题栏可拖动窗口，右下角可缩放 |
+| 标签栏 | Chrome 风格；标签右键无菜单但顶部内嵌 音量 / 刷新 / 关闭；**拖动标签换位**（跟手 + 平滑动画）；非活跃标签自动精简图标 |
+| 交互 | 刷新 / 关闭标签 / 关窗口都走自定义确认框（拦截了游戏原生 `onbeforeunload` 弹窗） |
+| 启动 | 标签打开时用深色遮罩盖住中间的裸 URL 文本页，等游戏页真正加载完才揭开 |
+| 设置 | 基础 / 战斗 / 快捷键 / 关于四类；所有变更即时保存生效 |
+| 工具箱 | 标题栏左侧的工具箱按钮：**自动过回合**（按账号开关，轮到时自动按 P 不切屏）、**备忘录**（右侧窄栏）；更多工具按需解锁 |
+| 备忘录 | 挂在窗口右侧外侧的窄栏，窗口游戏区宽度不变；默认只读，点「编辑」才可写，内容自动保存；与自动过回合同开时上下等分高度 |
+| 调试 | 页面标题全量日志、回合切换日志、热键注册日志（都在 `Data/`） |
+
+![标签栏](docs/screenshots/tabs.png)
+
+---
+
+## 快速开始
+
+### 直接使用
+
+**单文件版（推荐）**
+
+1. 下载 `BetterDDTDesktop.exe`，放到任意可写目录，双击即可；
+2. 首次启动会把 CEF 运行库释放到 `%LOCALAPPDATA%\BetterDDTDesktop
+untime\`，之后启动约 1 秒；
+3. 账号、设置、备忘录存在 `%APPDATA%\BetterDDTDesktop\Data\`，缓存存在 `%LOCALAPPDATA%\BetterDDTDesktop\cefcache\`；
+4. 想彻底卸载：删掉这一个 exe + 上述两个目录即可，不写注册表。
+
+单文件版默认**不内嵌 Flash**（Adobe 版权不可再分发）：把 `pepflashplayer.dll` 放到
+`%LOCALAPPDATA%\BetterDDTDesktop
+untime\<版本>lash\`。自己构建时可加 `-EmbedFlash`（见下方构建章节）把它一起打进去，才是真正的点开即用。
+
+**便携包版**
+
+1. 下载 `BetterDDTDesktop-*-portable.zip` 并解压；
+2. 把 **PPAPI Flash** 放到 `flash/pepflashplayer.dll`；
+3. 运行 `DDTDesktop.exe`。便携包的所有数据都在 exe 同目录（`Data/`、`cefcache/`）。
+
+### 依赖（不随仓库分发）
+
+| 依赖 | 说明 |
+|---|---|
+| .NET Framework 4.8 | Windows 10/11 自带 |
+| VC++ 2015-2022 运行库（x86） | CefSharp / libcef 需要，缺失会启动即报错 |
+| CefSharp 87（x86） | 最后一个支持 Flash 的 Chromium（87）。`libs/managed/*.dll` + `libs/cef/x86/*` |
+| PPAPI Flash 26 | `pepflashplayer.dll`（32 位）。版权归属 Adobe，**请自行获取**，仓库不含 |
+
+> 为什么锁死 CEF 87：Chromium 88 起移除了 PPAPI Flash 支持，而 NW.js / Electron 无法强制放行 Flash 插件；只有 CEF 提供 `OnBeforePluginLoad → PluginPolicy.Allow`，能做到进游戏零提示。
+
+### 从源码构建
+
+不需要 Visual Studio，只用 .NET Framework 自带的 `csc.exe` + 两个脚本：
+
+```powershell
+# 1) 拉取依赖（CefSharp 87.1.132 + CEF 87，x86；下载到 libs\，不进仓库）
+powershell -ExecutionPolicy Bypass -File tools\fetch-deps.ps1
+
+# 2) 编译内嵌的加速模块（需要 Python：pip install ziglang）
+python -m ziglang cc -target x86-windows-gnu -shared -O2 -o dist\build\speedhook32.dll src\native\speedhook.c
+
+# 3) 编译客户端（在仓库根目录执行；build\sources.rsp 是相对路径的响应文件）
+C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe `
+  -nologo -target:winexe -platform:x86 `
+  -out:dist\build\DDTDesktop.exe "@build\sources.rsp"
+
+# 4) 组装免安装便携包 → dist\release\BetterDDTDesktop-v<版本>-portable.zip
+powershell -ExecutionPolicy Bypass -File tools\package-portable.ps1
+```
+
+新增源文件时，往 `build/sources.rsp` 里加一行即可（路径用反斜杠）。便携包内容为：`DDTDesktop.exe` + CefSharp 运行时 + CEF 87 二进制 + `flash/` 占位目录 + 使用说明，**不含 Flash 本体**（Adobe 版权不可再分发）。
+
+### 单文件构建
+
+```powershell
+# 产物: dist
+elease\BetterDDTDesktop.exe（约 85 MB，内嵌 CEF/CefSharp 运行库）
+powershell -ExecutionPolicy Bypass -File toolsuild-single-exe.ps1 -EmbedFlash
+```
+
+- `-EmbedFlash` 会把 `libslash\pepflashplayer.dll` 一起内嵌（仅限自用，公开发布请去掉该参数，Adobe Flash 不可再分发）；
+- `-NoFlash` 或不带参数时只内嵌 CEF 运行库；
+- 运行库按 `版本号-zip长度` 做目录 key，升级版本后首次启动会重新释放一次，旧目录可手动删。
+
+### 自动发布（GitHub Actions）
+
+`.github/workflows/release.yml` 已配置好，推 tag 即自动出包：
+
+```bash
+git tag v0.8.0
+git push origin v0.8.0
+```
+
+流程：Windows runner 上 `fetch-deps.ps1` 装依赖 → zig 编译 `speedhook32.dll` → csc 编译 exe → `package-portable.ps1` 打 zip → 挂到 GitHub Release（自动生成更新说明），同时在 Actions 里留一份 artifact。也可以在 Actions 页面手动触发（`workflow_dispatch`），手动运行只上传 artifact、不建 Release。
+
+> 版本号只改 `src/DDTDesktop/AppInfo.cs` 里的 `Version`，zip 文件名会自动跟随；tag 名建议与之一致。
+
+```
+src/DDTDesktop/    客户端源码（约 25 个文件）
+  Program.cs       主窗体、窗口尺寸、热键、标签管理与右侧工具栏
+  GamePanel.cs     CEF 宿主、Flash 放行、标题信号 → 回合判定、静音
+  TabBar.cs        自绘标签栏、拖动换位动画、窗口按钮、工具箱菜单
+  LoginPanel.cs    工作台（账号卡片 / 登录）
+  MemoPanel.cs     右侧备忘录侧栏（含副本打法默认内容）
+  AutoPassPanel.cs 自动过回合面板（按账号开关）
+  RightTabs.cs     右侧多工具选项卡
+  Settings*.cs     设置模型与设置对话框
+  Protocol.cs      各渠道登录协议
+build/sources.rsp  csc 响应文件（相对仓库根目录）
+tools/             依赖拉取 / 便携包打包 / 图标提取
+.github/workflows/ release.yml：推 tag 自动构建免安装包
+docs/              协议与 Mac 移植笔记
+```
+
+---
+
+## 工作原理（简述）
+
+- **登录**：走各渠道的网页登录协议拿到带 `user/key` 的 `Default.aspx` 地址，再交给 CEF 加载；
+- **Flash 放行**：`OnBeforePluginLoad` 返回 `PluginPolicy.Allow`，配合 `ppapi-flash-path`、`allow-outdated-plugins`、`run-all-flash-in-allow-listing` 等参数，实现零提示进入游戏；
+- **回合判定**：监听页面标题，命中「轮到你出手了」滚动动画即触发（不依赖抓包，也不依赖截图）；
+- **老板键 / 静音**：`RegisterHotKey` + CEF 的 `SetAudioMuted`，多开时按"最后一个活跃标签"计算静音集合。
+
+---
+
+## 免责声明
+
+本项目为第三方非官方客户端，与游戏运营方无任何关联，不含任何游戏资源文件。仅供学习与个人使用，使用第三方客户端存在账号风险，请自行评估。若相关权利方有异议，请提交 issue，我会及时处理。
+
+## 许可
+
+本项目以 [MIT](LICENSE) 许可发布。CefSharp（BSD）、CEF（BSD）、Flash（Adobe，不可再分发）各自遵循其原始许可。
