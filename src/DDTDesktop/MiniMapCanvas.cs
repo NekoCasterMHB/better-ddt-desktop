@@ -1,5 +1,5 @@
-﻿// 小地图画布：显示小地图截图，叠加"1 距"网格（网格宽度由 1 屏像素 / 10 计算），
-// 用户在上面点两下确定发射位和目标位。
+﻿// 小地图画布：显示小地图截图，叠加"1 距"网格（网格宽度由 1 屏像素 / 10 计算）。
+// 目标/自己通过下方的队伍按钮选择；也可用「自定义位置」后点画布手动指定目标。
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -22,19 +22,24 @@ namespace DDTDesktop
 
         public bool HasImage { get { return _img != null; } }
 
-        public PointF RedPt, BluePt;    // 识别到的红/蓝点中心（图像坐标）
+        public PointF[] RedDots = new PointF[0];    // 识别到的全部圆点（ROI 坐标，从左到右）
+        public PointF[] BlueDots = new PointF[0];
+
+        public PointF RedPt, BluePt;    // 兼容字段：第一个红/蓝点
         public bool HasRed, HasBlue;
 
-        public PointF FirePt, TargetPt;
+        public PointF FirePt, TargetPt;   // 我（发射位）/ 目标
         public bool HasFire, HasTarget;
 
-        public event EventHandler Picked;
+        public event EventHandler Picked;   // 目标确定（按钮或自定义点选）后触发 → 重算角度/力度
 
-        // 手动校准：点两下量出取景框宽度（= 一屏）
-        public bool CalibMode;
-        public PointF CalibA;
-        public bool HasCalibA;
-        public event Action<float> Calibrated;
+        // 自定义点选模式：None = 不响应画布点击；Target = 下一击设为目标；Self = 设为自己
+        public enum PickModes { None, Target, Self }
+        public PickModes PickMode;
+
+        // 目标高亮闪烁
+        readonly Timer _blink = new Timer();
+        bool _blinkOn = true;
 
         public MiniMapCanvas()
         {
@@ -42,6 +47,10 @@ namespace DDTDesktop
                    | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
             BackColor = Theme.Bg;
             Cursor = Cursors.Cross;
+
+            _blink.Interval = 350;
+            _blink.Tick += delegate { _blinkOn = !_blinkOn; if (HasTarget) Invalidate(); };
+            _blink.Start();
         }
 
         /// <summary>1 距对应多少图像像素（= 一屏像素 / 10）</summary>
@@ -59,16 +68,18 @@ namespace DDTDesktop
         {
             if (_img != null) _img.Dispose();
             _img = roi == null ? null : new Bitmap(roi);
-            HasFire = HasTarget = false;
-            HasBox = false;
             FitImage();
             Invalidate();
         }
 
-        public void SetDots(PointF red, bool hasRed, PointF blue, bool hasBlue)
+        public void SetDots(PointF[] red, PointF[] blue)
         {
-            RedPt = red; HasRed = hasRed;
-            BluePt = blue; HasBlue = hasBlue;
+            RedDots = red ?? new PointF[0];
+            BlueDots = blue ?? new PointF[0];
+            HasRed = RedDots.Length > 0;
+            HasBlue = BlueDots.Length > 0;
+            if (HasRed) RedPt = RedDots[0];
+            if (HasBlue) BluePt = BlueDots[0];
             Invalidate();
         }
 
@@ -98,38 +109,20 @@ namespace DDTDesktop
         {
             base.OnMouseDown(e);
             if (_img == null || e.Button != MouseButtons.Left) return;
-            if (HasFire && HasTarget && !CalibMode) return;
+            if (PickMode == PickModes.None) return;
 
             float rx = (float)((e.X - _fit.X) / _scale);
             float ry = (float)((e.Y - _fit.Y) / _scale);
             if (rx < 0 || ry < 0 || rx >= _img.Width || ry >= _img.Height) return;
 
-            if (CalibMode)
-            {
-                if (!HasCalibA) { CalibA = new PointF(rx, ry); HasCalibA = true; }
-                else
-                {
-                    float dx = rx - CalibA.X;
-                    CalibMode = false;
-                    HasCalibA = false;
-                    if (Calibrated != null) Calibrated(Math.Abs(dx));
-                }
-                Invalidate();
-                return;
-            }
-
-            // 点在圆点附近就吸附到识别中心；否则按点击位置（任意点选）
+            // 点在圆点附近就吸附到识别中心；否则按点击位置
             PointF snap;
             if (!SnapToDot(rx, ry, out snap)) snap = new PointF(rx, ry);
 
-            if (!HasFire) { FirePt = snap; HasFire = true; }
-            else
-            {
-                if (Math.Abs(snap.X - FirePt.X) < 1 && Math.Abs(snap.Y - FirePt.Y) < 1) return; // 同一个点
-                TargetPt = snap;
-                HasTarget = true;
-                if (Picked != null) Picked(this, EventArgs.Empty);
-            }
+            if (PickMode == PickModes.Self) { FirePt = snap; HasFire = true; PickMode = PickModes.None; }
+            else { TargetPt = snap; HasTarget = true; PickMode = PickModes.None; }
+
+            if (Picked != null) Picked(this, EventArgs.Empty);
             Invalidate();
         }
 
@@ -140,16 +133,15 @@ namespace DDTDesktop
             float rad = (float)Math.Max(10, _pxPerUnit * 1.5);
             float best = float.MaxValue;
             bool found = false;
-
-            if (HasRed)
+            foreach (var p in RedDots)
             {
-                float d = DistSq(x, y, RedPt);
-                if (d <= rad * rad && d < best) { best = d; snap = RedPt; found = true; }
+                float d = DistSq(x, y, p);
+                if (d <= rad * rad && d < best) { best = d; snap = p; found = true; }
             }
-            if (HasBlue)
+            foreach (var p in BlueDots)
             {
-                float d = DistSq(x, y, BluePt);
-                if (d <= rad * rad && d < best) { best = d; snap = BluePt; found = true; }
+                float d = DistSq(x, y, p);
+                if (d <= rad * rad && d < best) { best = d; snap = p; found = true; }
             }
             return found;
         }
@@ -171,7 +163,7 @@ namespace DDTDesktop
                 using (var b = new SolidBrush(Theme.TextDim))
                 {
                     var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-                    g.DrawString("先点「获取小地图」", new Font("Microsoft YaHei UI", 8.5F), b, new RectangleF(0, 0, Width, Height), sf);
+                    g.DrawString("打开屏距计算后自动检测小地图", new Font("Microsoft YaHei UI", 8.5F), b, new RectangleF(0, 0, Width, Height), sf);
                 }
                 return;
             }
@@ -199,17 +191,26 @@ namespace DDTDesktop
                     g.DrawRectangle(pen, rf.X, rf.Y, rf.Width, rf.Height);
             }
 
-            // 识别到的圆点：画一个细圈标出来
-            if (HasRed && !(HasFire && DistSq(FirePt.X, FirePt.Y, RedPt) < 1) && !(HasTarget && DistSq(TargetPt.X, TargetPt.Y, RedPt) < 1))
-                DrawRing(g, RedPt, Color.FromArgb(255, 90, 90));
-            if (HasBlue && !(HasFire && DistSq(FirePt.X, FirePt.Y, BluePt) < 1) && !(HasTarget && DistSq(TargetPt.X, TargetPt.Y, BluePt) < 1))
-                DrawRing(g, BluePt, Color.FromArgb(110, 160, 255));
+            // 全部识别到的圆点：细圈（红队/蓝队），已选中的不重复画
+            foreach (var p in RedDots)
+                if (!(HasFire && DistSq(FirePt.X, FirePt.Y, p) < 1) && !(HasTarget && DistSq(TargetPt.X, TargetPt.Y, p) < 1))
+                    DrawRing(g, p, Color.FromArgb(255, 90, 90));
+            foreach (var p in BlueDots)
+                if (!(HasFire && DistSq(FirePt.X, FirePt.Y, p) < 1) && !(HasTarget && DistSq(TargetPt.X, TargetPt.Y, p) < 1))
+                    DrawRing(g, p, Color.FromArgb(110, 160, 255));
 
-            if (CalibMode && HasCalibA)
-                DrawRing(g, CalibA, Color.FromArgb(255, 200, 80));
-
-            if (HasFire) DrawMark(g, FirePt, Color.FromArgb(120, 200, 255), "发");
-            if (HasTarget) DrawMark(g, TargetPt, Color.FromArgb(255, 120, 120), "标");
+            if (HasFire) DrawMark(g, FirePt, Color.FromArgb(120, 220, 140), "我");
+            if (HasTarget)
+            {
+                // 目标：闪烁高亮
+                if (_blinkOn)
+                {
+                    var pt = Map(TargetPt);
+                    using (var pen = new Pen(Color.FromArgb(255, 80, 80), 2f))
+                        g.DrawEllipse(pen, pt.X - 10, pt.Y - 10, 20, 20);
+                }
+                DrawMark(g, TargetPt, Color.FromArgb(255, 120, 120), "目");
+            }
 
             if (HasFire && HasTarget)
             {

@@ -20,12 +20,15 @@ namespace DDTDesktop
         public bool ConfirmReload = true; // 刷新游戏前确认
         public bool F11Enabled = true;    // F11 切窗口尺寸
         public bool AutoMuteOnMultiOpen = true; // 多开时自动静音非当前标签
+        /// <summary>多开时每个标签独立渲染进程（Chromium --process-per-tab）：更流畅但内存占用更高，需重启生效</summary>
+        public bool TabIsolation = true;   // 默认开启：每个标签独立渲染进程（多开更流畅）
+        /// <summary>每个账号的浏览器磁盘缓存与 Flash 组件缓存上限（MB）：默认 1GB，重启生效</summary>
+        public int CacheSizeMb = 1024;
         public string BossKey = "F9";           // 老板键：全部静音
         public string PrevTabKey = "F2";        // 上一个游戏标签
         public string NextTabKey = "F3";        // 下一个游戏标签
         public bool AutoSwitchOnTurn = true;    // 回合开始时自动切到对应标签（读页面标题）
         public bool BringToFrontOnTurn = true;  // 回合自动切换时把客户端置顶/取消最小化
-        public bool ShowStartingHint;           // 登录后到标签就绪这段时间，在卡片上显示「启动中」
         public bool CalcEnabled;                // 屏距计算工具（默认隐藏，关于页连点项目名 10 次后可开启）
 
         static Settings _current;
@@ -58,8 +61,7 @@ namespace DDTDesktop
                     var el = XElement.Load(FilePath);
                     s.DefaultFullscreen = Attr(el, "DefaultFullscreen", s.DefaultFullscreen);
                     s.LastWindowMode = Str(el, "LastWindowMode", s.LastWindowMode);
-                    double sr;
-                    if (double.TryParse(Str(el, "SpeedRatio", "1"), out sr)) s.SpeedRatio = sr;
+                    // 倍速不记忆：每次启动都从 1.0x 开始（用户要求），这里刻意不读 SpeedRatio
                     s.SortByLastUsed = Attr(el, "SortByLastUsed", s.SortByLastUsed);
                     s.ConfirmCloseTab = Attr(el, "ConfirmCloseTab", s.ConfirmCloseTab);
                     s.DefaultMute = Attr(el, "DefaultMute", s.DefaultMute);
@@ -70,12 +72,13 @@ namespace DDTDesktop
                     s.ConfirmReload = Attr(el, "ConfirmReload", s.ConfirmReload);
                     s.F11Enabled = Attr(el, "F11Enabled", s.F11Enabled);
                     s.AutoMuteOnMultiOpen = Attr(el, "AutoMuteOnMultiOpen", s.AutoMuteOnMultiOpen);
+                    s.TabIsolation = Attr(el, "TabIsolation", s.TabIsolation);
+                    s.CacheSizeMb = Int(el, "CacheSizeMb", s.CacheSizeMb);
                     s.BossKey = Str(el, "BossKey", s.BossKey);
                     s.PrevTabKey = Str(el, "PrevTabKey", s.PrevTabKey);
                     s.NextTabKey = Str(el, "NextTabKey", s.NextTabKey);
                     s.AutoSwitchOnTurn = Attr(el, "AutoSwitchOnTurn", s.AutoSwitchOnTurn);
                     s.BringToFrontOnTurn = Attr(el, "BringToFrontOnTurn", s.BringToFrontOnTurn);
-                    s.ShowStartingHint = Attr(el, "ShowStartingHint", s.ShowStartingHint);
                     s.CalcEnabled = Attr(el, "CalcEnabled", s.CalcEnabled);
                 }
             }
@@ -91,7 +94,7 @@ namespace DDTDesktop
                 new XElement("Settings",
                     new XAttribute("DefaultFullscreen", DefaultFullscreen),
                     new XAttribute("LastWindowMode", LastWindowMode ?? ""),
-                    new XAttribute("SpeedRatio", SpeedRatio.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)),
+
                     new XAttribute("SortByLastUsed", SortByLastUsed),
                     new XAttribute("ConfirmCloseTab", ConfirmCloseTab),
                     new XAttribute("DefaultMute", DefaultMute),
@@ -102,12 +105,13 @@ namespace DDTDesktop
                     new XAttribute("ConfirmReload", ConfirmReload),
                     new XAttribute("F11Enabled", F11Enabled),
                     new XAttribute("AutoMuteOnMultiOpen", AutoMuteOnMultiOpen),
+                    new XAttribute("TabIsolation", TabIsolation),
+                    new XAttribute("CacheSizeMb", CacheSizeMb),
                     new XAttribute("BossKey", BossKey ?? ""),
                     new XAttribute("PrevTabKey", PrevTabKey ?? ""),
                     new XAttribute("NextTabKey", NextTabKey ?? ""),
                     new XAttribute("AutoSwitchOnTurn", AutoSwitchOnTurn),
                     new XAttribute("BringToFrontOnTurn", BringToFrontOnTurn),
-                    new XAttribute("ShowStartingHint", ShowStartingHint),
                     new XAttribute("CalcEnabled", CalcEnabled)).Save(FilePath);
             }
             catch { }
@@ -123,6 +127,13 @@ namespace DDTDesktop
         {
             var v = (string)el.Attribute(name);
             return v == null ? def : v == "true";
+        }
+
+        static int Int(XElement el, string name, int def)
+        {
+            var v = (string)el.Attribute(name);
+            int n;
+            return v != null && int.TryParse(v, out n) ? n : def;
         }
     }
 }

@@ -96,6 +96,11 @@ namespace DDTDesktop
                     {
                         var old = File.ReadAllBytes(path);
                         needWrite = old.Length != buf.Length;
+                        if (!needWrite)
+                        {
+                            // 长度相同也要比内容，否则重编译的 dll 会被旧的缓存文件顶掉
+                            for (int i = 0; i < buf.Length; i++) if (old[i] != buf[i]) { needWrite = true; break; }
+                        }
                     }
                     if (needWrite)
                     {
@@ -124,8 +129,18 @@ namespace DDTDesktop
                 var alive = new HashSet<int>(pids);
                 _injected.RemoveWhere(p => !alive.Contains(p));
                 foreach (int pid in pids)
-                    if (!_injected.Contains(pid) && Inject(pid, dll))
-                        _injected.Add(pid);
+                {
+                    if (_injected.Contains(pid)) continue;
+                    bool ok = Inject(pid, dll);
+                    if (ok) _injected.Add(pid);
+                    try
+                    {
+                        File.AppendAllText(Paths.Data("speed.log"),
+                            DateTime.Now.ToString("HH:mm:ss.fff") + " inject pid=" + pid +
+                            " ratio=" + _ratio.ToString("0.0") + " ok=" + ok + " dll=" + dll + Environment.NewLine);
+                    }
+                    catch { }
+                }
             }
             catch { }
         }

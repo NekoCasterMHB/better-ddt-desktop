@@ -78,6 +78,8 @@ namespace DDTDesktop
                     BackColor = Theme.Bg,
                     Location = new Point(NavW + 1, HeadH + 1),
                     Size = new Size(ClientSize.Width - NavW - 2, ClientSize.Height - HeadH - 2),
+                    // 内容超出窗口高度时出现纵向滚动条（之前被直接截断，看不到底部的项）
+                    AutoScroll = true,
                 };
                 _pages[i] = page;
                 Controls.Add(page);
@@ -169,6 +171,41 @@ namespace DDTDesktop
             y += 34;
             Check(page, "F11 快捷切换窗口尺寸", y, _s.F11Enabled, delegate (bool v) { _s.F11Enabled = v; Persist(); });
             y += 34;
+            Check(page, "多开时每个标签独立进程（更流畅，内存占用更高，重启生效）", y, _s.TabIsolation,
+                delegate (bool v) { _s.TabIsolation = v; Persist(); });
+            y += 34;
+
+            Title(page, "缓存", ref y);
+            RowLabel(page, "游戏素材/Flash 缓存上限", y);
+            var cacheMb = new TextBox
+            {
+                Location = new Point(228, y - 2),
+                Size = new Size(72, 26),
+                Font = new Font("Segoe UI", 9.5F),
+                BorderStyle = BorderStyle.FixedSingle,
+                Text = _s.CacheSizeMb.ToString(),
+            };
+            var cacheUnit = new Label
+            {
+                Text = "MB（每个账号，128~8192，重启生效）",
+                ForeColor = Theme.TextDim,
+                Font = new Font("Segoe UI", 9F),
+                Location = new Point(306, y + 2),
+                AutoSize = true,
+            };
+            cacheMb.Leave += delegate
+            {
+                int mb;
+                if (!int.TryParse(cacheMb.Text.Trim(), out mb)) mb = 1024;
+                mb = Math.Max(128, Math.Min(8192, mb));
+                _s.CacheSizeMb = mb;
+                Persist();
+                cacheMb.Text = mb.ToString();
+            };
+            page.Controls.Add(cacheMb);
+            page.Controls.Add(cacheUnit);
+            y += 34;
+
             RowLabel(page, "截图保存目录", y);
             var shotPath = new TextBox
             {
@@ -201,8 +238,6 @@ namespace DDTDesktop
             page.Controls.Add(browse);
             y += 40;
 
-            Check(page, "登录后卡片显示「启动中」", y, _s.ShowStartingHint,
-                delegate (bool v) { _s.ShowStartingHint = v; Persist(); });
         }
 
         void BuildBattlePage(Panel page)

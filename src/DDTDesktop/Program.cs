@@ -77,13 +77,13 @@ namespace DDTDesktop
             _tabBar.SizeToggleRequested += delegate (object s, EventArgs a) { SetWindowMode(!_fullscreen); };
             _tabBar.SettingsRequested += delegate (object s, EventArgs a) { OpenSettings(); };
             _tabBar.SpeedChanged += delegate (double v) { ApplySpeed(v); };
-            _tabBar.MemoRequested += delegate { SetMemoVisible(!_memoOpen); };
+            _tabBar.MemoRequested += delegate { OpenTool(2); };
             _tabBar.CalcRequested += delegate
             {
                 if (!Settings.Current.CalcEnabled) return;   // 未启用时入口隐藏，双保险
-                SetCalcVisible(!_calcOpen);
+                OpenTool(1);
             };
-            _tabBar.PassRequested += delegate { SetPassVisible(!_passOpen); };
+            _tabBar.PassRequested += delegate { OpenTool(0); };
             _tabBar.MinimizeRequested += delegate (object s, EventArgs a) { WindowState = FormWindowState.Minimized; };
             _tabBar.CloseRequested += delegate (object s, EventArgs a) { Close(); };
             _workspace = new LoginPanel { Dock = DockStyle.Fill };
@@ -196,6 +196,22 @@ namespace DDTDesktop
         /// 右侧工具列在窗口外侧：打开任意工具时把窗口向右加宽 RightWidth，游戏/工作台区域宽度保持不变；
         /// 全部关闭时收回去。窗口 Left 不动，所以是"向右长出来"。
         /// </summary>
+        /// <summary>
+        /// 工具箱点某个工具：已打开就直接切到它（不是关掉）。
+        /// 以前是"开关"语义，导致"点自动过回合反而显示屏距"——因为该工具已打开却被关掉，
+        /// 右侧仍停在上一个显示的工具上。
+        /// </summary>
+        void OpenTool(int idx)
+        {
+            bool calc = _calcOpen, memo = _memoOpen, pass = _passOpen;
+            if (idx == 0) pass = true;
+            else if (idx == 1) { if (!Settings.Current.CalcEnabled) return; calc = true; }
+            else memo = true;
+            SetRightPanel(calc, memo, pass);
+            _rightSel = idx;
+            ApplyRightLayout();
+        }
+
         void SetMemoVisible(bool on) { SetRightPanel(_calcOpen, on, _passOpen); }
         void SetCalcVisible(bool on)
         {
@@ -206,7 +222,7 @@ namespace DDTDesktop
 
         /// <summary>
         /// 右侧追加空间统一入口：工具可以同时打开多个，但同一时间只显示一个，
-        /// 多个已打开时在顶部显示选项卡切换（自动过回合 / 屏距计算 / 备忘录）。
+        /// 多个已打开时在顶部显示选项卡切换（自动托管 / 屏距计算 / 备忘录）。
         /// 首次打开时窗口向右加宽 RightWidth，最后一个关闭时收回。
         /// </summary>
         void SetRightPanel(bool calc, bool memo, bool pass)
@@ -266,7 +282,7 @@ namespace DDTDesktop
 
             var tools = new List<Control>();
             var names = new List<string>();
-            if (_passOpen) { tools.Add(_pass); names.Add("过回合"); }
+            if (_passOpen) { tools.Add(_pass); names.Add("托管"); }
             if (_calcOpen) { tools.Add(_calc); names.Add("屏距"); }
             if (_memoOpen) { tools.Add(_memo); names.Add("备忘录"); }
 
@@ -301,10 +317,15 @@ namespace DDTDesktop
         {
             try
             {
-                var st = Settings.Current;
-                if (Math.Abs(st.SpeedRatio - v) > 0.001) { st.SpeedRatio = v; st.Save(); }
+                // 倍速不落盘（用户要求：每次启动回到 1.0x），只在本次运行内生效
+                Settings.Current.SpeedRatio = v;
+                File.AppendAllText(DataFile("speed.log"),
+                    DateTime.Now.ToString("HH:mm:ss.fff") + " ApplySpeed " + v.ToString("0.0") + Environment.NewLine);
             }
-            catch { }
+            catch (Exception ex)
+            {
+                try { File.AppendAllText(DataFile("speed.log"), DateTime.Now.ToString("HH:mm:ss.fff") + " ApplySpeed EX " + ex.Message + Environment.NewLine); } catch { }
+            }
             try { SpeedEngine.SetRatio(v); } catch { }
         }
 
@@ -315,8 +336,12 @@ namespace DDTDesktop
             try
             {
                 var st = Settings.Current;
-                _tabBar.SetSpeed(st.SpeedRatio, false);
-                SpeedEngine.SetRatio(st.SpeedRatio);
+                // 倍速每次启动都重置为 1.0x（不记忆上次）
+                st.SpeedRatio = 1.0;
+                _tabBar.SetSpeed(1.0, false);
+                File.AppendAllText(DataFile("speed.log"),
+                    DateTime.Now.ToString("HH:mm:ss.fff") + " startup reset speed to 1.0" + Environment.NewLine);
+                SpeedEngine.SetRatio(1.0);
                 bool full = st.LastWindowMode == "full" ? true
                           : st.LastWindowMode == "min" ? false
                           : st.DefaultFullscreen;
@@ -429,12 +454,21 @@ namespace DDTDesktop
             // 自动过回合：这个账号开了开关 → 不切屏、不抢焦点，直接给它的页面按一次 P
             if (gp.AutoPass)
             {
-                gp.SendPassKey();
+                // 记住用户此刻正在看的标签：SendPassKey 会把 CEF 内部焦点给到后台标签，
+                // 不还回来的话键盘输入会落到那个号上（表现为"当前窗口打不了字"）。
+                var viewing = ActiveGamePanel;
+                string how = gp.SendPassKey();
+                // 把焦点带回当前标签（仅当本窗口处于激活状态，避免从别的程序抢焦点）
+                try
+                {
+                    if (viewing != null && ContainsFocus) viewing.FocusGame();
+                }
+                catch { }
                 try
                 {
                     File.AppendAllText(DataFile("auto_pass.log"),
                         DateTime.Now.ToString("HH:mm:ss.fff") + " auto-pass -> tab" + (idx + 1) + " " + _tabs[idx].User +
-                        Environment.NewLine);
+                        " [" + how + "]" + Environment.NewLine);
                 }
                 catch { }
                 return;
@@ -793,6 +827,14 @@ namespace DDTDesktop
         {
             try
             {
+                System.IO.Directory.CreateDirectory(Paths.DataDir);
+                System.IO.File.AppendAllText(Paths.Data("exit_log.txt"),
+                    DateTime.Now.ToString("HH:mm:ss") + " OnFormClosing reason=" + e.CloseReason
+                    + " tabs=" + _tabs.Count + Environment.NewLine);
+            }
+            catch { }
+            try
+            {
                 UnregisterHotKey(Handle, HotBoss);
                 UnregisterHotKey(Handle, HotPrev);
                 UnregisterHotKey(Handle, HotNext);
@@ -899,6 +941,27 @@ namespace DDTDesktop
             settings.CefCommandLineArgs.Add("run-all-flash-in-allow-listing", "1");
             settings.CefCommandLineArgs["disable-features"] = "PreferHtmlOverPlugins,BlockSmallPlugins,PluginPlaceholder";
             settings.CefCommandLineArgs["enable-features"] = "AllowFlashInListing";
+
+            // ===== 渲染：不额外加任何 GPU 开关 =====
+            //   2026-11-30 实测：给 CEF 加 gpu-rasterization / zero-copy 等开关后，全屏 PPAPI Flash
+            //   反而整局掉帧（关掉才恢复）。这里保持 Chromium 默认（GPU 合成）最稳。
+            //   也绝不能加 --disable-gpu：软件合成会让 Flash 严重卡顿。
+
+            // ===== 游戏素材磁盘缓存上限（每个账号的 RequestContext 各一份，默认 1GB）=====
+            //   Chromium 默认约 320MB；调大后切换地图/场景能命中更多已下载资源，减少重复下载。
+            int cacheMb = Math.Max(128, Math.Min(8192, Settings.Current.CacheSizeMb));
+            settings.CefCommandLineArgs["disk-cache-size"] =
+                ((long)cacheMb * 1024L * 1024L).ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+            // 多开流畅度：每个标签独立渲染进程（同源标签默认共用一个进程，一个卡会影响其它）
+            if (Settings.Current.TabIsolation)
+            {
+                settings.CefCommandLineArgs["process-per-tab"] = "1";
+                settings.CefCommandLineArgs["renderer-process-limit"] = "0";
+            }
+
+            // 启动时补齐 Flash 的 mms.cfg（新标签在 GamePanel 构造时单独写）
+            FlashCache.PrepareAll(Paths.CacheDir, Settings.Current.CacheSizeMb);
 
             try
             {

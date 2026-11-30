@@ -22,6 +22,8 @@ namespace DDTDesktop
         public double PxPerUnit;          // 1 距 = 多少 px
         public PointF Red, Blue;
         public bool HasRed, HasBlue;
+        public List<PointF> RedDots = new List<PointF>();    // 全部红队圆点（图像坐标，从左到右）
+        public List<PointF> BlueDots = new List<PointF>();   // 全部蓝队圆点（图像坐标，从左到右）
 
         public PointF RedInRoi { get { return new PointF(Red.X - Roi.X, Red.Y - Roi.Y); } }
         public PointF BlueInRoi { get { return new PointF(Blue.X - Roi.X, Blue.Y - Roi.Y); } }
@@ -67,9 +69,10 @@ namespace DDTDesktop
                 return r;
             }
 
-            PointF red, blue;
-            if (FindDot(px, w, panel, true, out red)) { r.Red = red; r.HasRed = true; }
-            if (FindDot(px, w, panel, false, out blue)) { r.Blue = blue; r.HasBlue = true; }
+            r.RedDots = FindDots(px, w, panel, true);
+            r.BlueDots = FindDots(px, w, panel, false);
+            if (r.RedDots.Count > 0) { r.Red = r.RedDots[0]; r.HasRed = true; }
+            if (r.BlueDots.Count > 0) { r.Blue = r.BlueDots[0]; r.HasBlue = true; }
 
             r.Ok = true;
             return r;
@@ -191,9 +194,10 @@ namespace DDTDesktop
             return (fire.Y - target.Y) / Math.Max(0.001, pxPerUnit);
         }
 
-        static bool FindDot(byte[] px, int w, Rectangle roi, bool red, out PointF center)
+        /// <summary>找出 roi 里所有 red/blue 圆点（连通域，按 X 从左到右排序）</summary>
+        static List<PointF> FindDots(byte[] px, int w, Rectangle roi, bool red)
         {
-            center = PointF.Empty;
+            var result = new List<PointF>();
             int rw = roi.Width, rh = roi.Height;
             var mask = new bool[rw * rh];
             for (int y = 0; y < rh; y++)
@@ -208,8 +212,6 @@ namespace DDTDesktop
 
             var seen = new bool[mask.Length];
             var stack = new Stack<int>();
-            int bestCount = 0;
-            double bestX = 0, bestY = 0;
             for (int i = 0; i < mask.Length; i++)
             {
                 if (!mask[i] || seen[i]) continue;
@@ -232,15 +234,30 @@ namespace DDTDesktop
                             if (mask[ni] && !seen[ni]) { seen[ni] = true; stack.Push(ni); }
                         }
                 }
-                if (count < 12 || count > 600) continue;
+                if (count < 20 || count > 900) continue;
                 int bw = maxX - minX + 1, bh = maxY - minY + 1;
                 double aspect = (double)bw / Math.Max(1, bh);
-                if (aspect < 0.55 || aspect > 1.8) continue;
-                if (count > bestCount) { bestCount = count; bestX = sx / count + roi.X; bestY = sy / count + roi.Y; }
+                double fill = (double)count / Math.Max(1, bw * bh);
+                // 只认圆形：圆 fill≈0.78；倒三角 fill≈0.5、空心环 fill≈0.3，都被排除
+                if (fill < 0.62 || aspect < 0.70) continue;
+
+                double cyc = sy / count + roi.Y;
+                if (aspect <= 1.45)
+                {
+                    result.Add(new PointF((float)(sx / count + roi.X), (float)cyc));
+                }
+                else
+                {
+                    // 横向粘连的多个圆（如两人站在一起）：按宽高比拆成 n 个
+                    int n = (int)Math.Round(aspect);
+                    if (n < 2) n = 2;
+                    float step = (float)bw / n;
+                    for (int k = 0; k < n; k++)
+                        result.Add(new PointF((float)(minX + step * (k + 0.5f) + roi.X), (float)cyc));
+                }
             }
-            if (bestCount == 0) return false;
-            center = new PointF((float)bestX, (float)bestY);
-            return true;
+            result.Sort(delegate (PointF a, PointF b) { return a.X.CompareTo(b.X); });   // 从左到右
+            return result;
         }
 
         static byte[] ReadBgra(Bitmap bmp)

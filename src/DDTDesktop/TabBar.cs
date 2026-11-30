@@ -166,7 +166,7 @@ namespace DDTDesktop
         {
             var menu = new ContextMenuStrip { ShowImageMargin = false, BackColor = Theme.Panel };
 
-            var pass = new ToolStripMenuItem("自动过回合") { ForeColor = Theme.TextMain };
+            var pass = new ToolStripMenuItem("自动托管") { ForeColor = Theme.TextMain };
             pass.Click += delegate { if (PassRequested != null) PassRequested(this, EventArgs.Empty); };
             menu.Items.Add(pass);
 

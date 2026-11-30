@@ -1,6 +1,9 @@
 ﻿// 游戏标签页：独立 RequestContext（cookie 隔离，支持多号同时在线）
 using System;
 using System.Drawing;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Collections.Generic;
 using System.IO;
 using System.Windows.Forms;
 using CefSharp;
@@ -58,7 +61,23 @@ namespace DDTDesktop
                     string u = url.ToLowerInvariant();
                     int q = u.IndexOf('?');
                     string pathPart = q >= 0 ? u.Substring(0, q) : u;
-                    if (pathPart.EndsWith(".swf") || pathPart.EndsWith(".png") || pathPart.EndsWith(".jpg")
+                    // 游戏 SWF 模块单独记一份：里面含 UI 位图字体（风力数字等），可用于抠模板
+                    if (pathPart.EndsWith(".swf"))
+                    {
+                        lock (_lock)
+                        {
+                            try
+                            {
+                                string p2 = Paths.Data("swf_urls.log");
+                                string line2 = url + Environment.NewLine;
+                                string old = File.Exists(p2) ? File.ReadAllText(p2) : "";
+                                if (old.IndexOf(url, StringComparison.Ordinal) < 0)
+                                    File.AppendAllText(p2, line2);
+                            }
+                            catch { }
+                        }
+                    }
+                    if (pathPart.EndsWith(".png") || pathPart.EndsWith(".jpg")
                         || pathPart.EndsWith(".jpeg") || pathPart.EndsWith(".flv") || pathPart.EndsWith(".mp3")
                         || pathPart.EndsWith(".xml") || pathPart.EndsWith(".txt") || pathPart.EndsWith(".gif"))
                         interesting = false;
@@ -150,6 +169,8 @@ namespace DDTDesktop
             BackColor = Theme.Bg;
 
             _tag = Path.GetFileName(cacheDir);
+            // Flash 组件/本地存储缓存上限：必须在插件首次加载前写好 mms.cfg
+            FlashCache.Prepare(cacheDir, Settings.Current.CacheSizeMb);
             var rcSettings = new RequestContextSettings { CachePath = cacheDir };
             _requestContext = new RequestContext(rcSettings, new PluginAllowContextHandler());
         }
@@ -164,41 +185,106 @@ namespace DDTDesktop
         /// <summary>用户手动静音状态（标签内音量按钮控制）</summary>
         public bool ManualMuted;
 
-        /// <summary>自动过回合：轮到该账号出手时不切屏，改为向本标签发送 P 键（右侧工具面板控制）</summary>
+        /// <summary>自动托管（按 P 过回合）：轮到该账号出手时不切屏，改为向本标签发送 P 键</summary>
         public bool AutoPass;
 
-        /// <summary>
-        /// 向本标签的页面发送一次 P 键（自动过回合用）。
-        /// 走 Chromium 自己的输入管线（SendKeyEvent），等同于真人按下 P；
-        /// 不切标签、不抢画面焦点。
-        /// </summary>
-        public void SendPassKey()
+
+        /// <summary>标签标识（账号名，用于日志）</summary>
+        public string AccountTag { get { return _tag; } }
+
+        /// <summary>浏览器是否已经初始化完成（未初始化时截图会失败）</summary>
+        public bool IsLoaded
         {
-            try
-            {
-                var ib = _browser == null ? null : _browser.GetBrowser();
-                var host = ib == null ? null : ib.GetHost();
-                if (host == null) return;
-                const int VK_P = 0x50;
-                var down = new KeyEvent
-                {
-                    Type = KeyEventType.RawKeyDown,
-                    WindowsKeyCode = VK_P,
-                    NativeKeyCode = VK_P,
-                    FocusOnEditableField = true,
-                };
-                var up = new KeyEvent
-                {
-                    Type = KeyEventType.KeyUp,
-                    WindowsKeyCode = VK_P,
-                    NativeKeyCode = VK_P,
-                };
-                host.SendKeyEvent(down);
-                host.SendKeyEvent(up);
-            }
-            catch { }
+            get { try { return _browser != null && _browser.IsBrowserInitialized; } catch { return false; } }
         }
 
+        // ---- 自动过回合：给指定标签发 P 键 ----
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        static extern int GetClassName(IntPtr hWnd, StringBuilder sb, int max);
+        [DllImport("user32.dll")]
+        static extern bool EnumChildWindows(IntPtr parent, EnumProc cb, IntPtr lParam);
+        delegate bool EnumProc(IntPtr hWnd, IntPtr lParam);
+        [DllImport("user32.dll")]
+        static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+        const uint WM_KEYDOWN = 0x0100, WM_KEYUP = 0x0101;
+
+        /// <summary>在浏览器控件下找渲染窗口（Chrome_RenderWidgetHostHWND）</summary>
+        static IntPtr FindRenderWidget(IntPtr root)
+        {
+            IntPtr found = IntPtr.Zero;
+            if (root == IntPtr.Zero) return found;
+            try
+            {
+                EnumChildWindows(root, delegate (IntPtr h, IntPtr l)
+                {
+                    var sb = new StringBuilder(256);
+                    GetClassName(h, sb, sb.Capacity);
+                    string cls = sb.ToString();
+                    if (cls.StartsWith("Chrome_RenderWidgetHost"))
+                    {
+                        found = h;
+                        return false;
+                    }
+                    return true;
+                }, IntPtr.Zero);
+            }
+            catch { }
+            return found;
+        }
+
+        /// <summary>
+        /// 向本标签的页面发送一次 P 键（自动过回合用），不切标签、不抢前台窗口。
+        /// 注意：CefSharp 87 默认 windowed 渲染下 host.SendKeyEvent 是无效的（官方注明只用于 windowless），
+        /// 所以真正起作用的是给该标签的 render widget 窗口 PostMessage WM_KEYDOWN/UP。
+        /// </summary>
+        /// <returns>诊断信息（写进 auto_pass.log）</returns>
+        public string SendPassKey()
+        {
+            string how = "none";
+            try
+            {
+                // 1) 让 CEF 内部把焦点给这个标签（不改变系统前台窗口）
+                var ib = _browser == null ? null : _browser.GetBrowser();
+                var host = ib == null ? null : ib.GetHost();
+                if (host != null)
+                {
+                    try { host.SetFocus(true); how = "cef-focus"; } catch { }
+                }
+
+                // 2) 给渲染窗口投递真实按键消息（windowed 模式下这条才是有效的）
+                var hwnd = FindRenderWidget(_browser == null ? IntPtr.Zero : _browser.Handle);
+                how = "hwnd=0+" + how;
+                if (hwnd != IntPtr.Zero)
+                {
+                    const int VK_P = 0x50, SC_P = 0x19;   // P 的扫描码，lParam 里要用它而不是虚拟键码
+                    IntPtr down = (IntPtr)((SC_P << 16) | 1);            // repeat=1, scancode
+                    IntPtr up = (IntPtr)unchecked((int)(0xC0000000u | ((uint)SC_P << 16) | 1));
+                    PostMessage(hwnd, WM_KEYDOWN, (IntPtr)VK_P, down);
+                    System.Threading.Thread.Sleep(30);
+                    PostMessage(hwnd, WM_KEYUP, (IntPtr)VK_P, up);
+                    how = "postmsg(0x" + hwnd.ToInt64().ToString("X") + ")+" + how;
+                }
+
+                // 3) 仍然走一遍 CEF 的 API（windowless 环境或某些版本会生效）
+                if (host != null)
+                {
+                    var ke = new KeyEvent { Type = KeyEventType.RawKeyDown, WindowsKeyCode = 0x50, NativeKeyCode = 0x19 };
+                    var ku = new KeyEvent { Type = KeyEventType.KeyUp, WindowsKeyCode = 0x50, NativeKeyCode = 0x19 };
+                    host.SendKeyEvent(ke);
+                    host.SendKeyEvent(ku);
+                }
+            }
+            catch (Exception ex) { how += " EX:" + ex.Message; }
+            return how;
+        }
+
+        [DllImport("user32.dll")]
+        static extern bool PostMessageMouse(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+        const uint WM_LBUTTONDOWN = 0x0201, WM_LBUTTONUP = 0x0202, WM_MOUSEMOVE = 0x0200;
+
+        /// <summary>
         /// <summary>切换手动静音，返回切换后的状态</summary>
         public bool ToggleManualMute()
         {
@@ -221,7 +307,8 @@ namespace DDTDesktop
 
         public void LoadGame(string url)
         {
-            _browser = new ChromiumWebBrowser(url, _requestContext) { Dock = DockStyle.Fill };
+            // KeepActiveBrowser：吞掉去激活消息，避免 Flash 因失焦变暗/暂停
+            _browser = new KeepActiveBrowser(url, _requestContext) { Dock = DockStyle.Fill };
             _browser.LifeSpanHandler = new SuppressPopupHandler();
             _browser.RequestHandler = new ProbeRequestHandler(_tag);
             _browser.JsDialogHandler = new AutoConfirmJsDialogHandler();
@@ -274,6 +361,14 @@ namespace DDTDesktop
             // Flash 自动运行（详见 docs/protocol.md）
             _browser.FrameLoadEnd += delegate (object fs, FrameLoadEndEventArgs e)
             {
+                try
+                {
+                    // 挂上"不去激活"钩子（CEF 内部窗口在导航后才创建，这里每次加载都补挂一次）
+                    int n = NoDeactivate.Hook(Handle);
+                    File.AppendAllText(Paths.Data("nodeactivate.log"),
+                        DateTime.Now.ToString("HH:mm:ss") + " " + _tag + " hooked=" + n + Environment.NewLine);
+                }
+                catch { }
                 try
                 {
                     if (e.Frame != null && e.Frame.IsMain && e.Url != null
@@ -410,6 +505,22 @@ namespace DDTDesktop
                 var host = ib == null ? null : ib.GetHost();
                 if (host == null) return;
                 host.SetZoomLevel(Math.Log(scale) / Math.Log(1.2)); // Chromium 每级缩放 1.2 倍
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// 把键盘焦点还给页面里的 Flash（识别小地图前调用）。
+        /// 点计算器上的按钮会把 WinForms 焦点抢走，游戏失焦后动画/渲染可能暂停，导致截到旧画面。
+        /// </summary>
+        public void FocusGame()
+        {
+            try
+            {
+                if (_browser != null) _browser.Focus();
+                var ib = _browser == null ? null : _browser.GetBrowser();
+                var host = ib == null ? null : ib.GetHost();
+                if (host != null) host.SetFocus(true);
             }
             catch { }
         }

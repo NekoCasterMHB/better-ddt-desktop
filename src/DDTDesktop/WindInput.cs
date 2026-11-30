@@ -25,15 +25,8 @@ namespace DDTDesktop
             SetupBox(_int, 0);
             SetupBox(_dec, 1);
 
-            _int.TextChanged += delegate
-            {
-                if (_int.Text.Length >= 1) { _dec.Focus(); _dec.SelectAll(); }
-                Raise();
-            };
-            _dec.TextChanged += delegate
-            {
-                if (_dec.Text.Length >= 1) Raise();
-            };
+            _int.TextChanged += delegate { Raise(); };
+            _dec.TextChanged += delegate { Raise(); };
 
             Controls.Add(_int);
             Controls.Add(_dec);
@@ -49,8 +42,23 @@ namespace DDTDesktop
             b.ForeColor = Theme.TextMain;
             b.KeyPress += delegate (object s, KeyPressEventArgs e)
             {
-                if (!char.IsDigit(e.KeyChar) && e.KeyChar != (char)8) e.Handled = true;
+                if (e.KeyChar == (char)8)        // 退格：清空本格
+                {
+                    e.Handled = true;
+                    if (b.Text.Length > 0) { b.Text = ""; Raise(); }
+                    return;
+                }
+                if (!char.IsDigit(e.KeyChar)) { e.Handled = true; return; }
+
+                e.Handled = true;                 // 自己处理：已有数字时直接替换
+                b.Text = e.KeyChar.ToString();
+                b.SelectAll();
+
+                // 整数位输完自动跳到小数位；小数位输完就停在原地
+                if (which == 0) { _dec.Focus(); _dec.SelectAll(); }
+                Raise();
             };
+            b.Enter += delegate { b.SelectAll(); };   // 进焦点即全选，直接打字就是替换
         }
 
         /// <summary>当前风力：整数位 + 小数位（比如 2 / 3 → 2.3）</summary>
@@ -73,6 +81,20 @@ namespace DDTDesktop
         {
             int v;
             return (!string.IsNullOrEmpty(s) && int.TryParse(s, out v)) ? v : 0;
+        }
+
+        /// <summary>自动填值（OCR 用）：left=逆风，wind=0.0~9.9</summary>
+        public void SetValue(bool left, double wind)
+        {
+            _left = left;
+            int hi = (int)Math.Floor(wind);
+            int lo = (int)Math.Round((wind - hi) * 10);
+            if (hi > 9) hi = 9;
+            if (lo > 9) lo = 9;
+            if (lo < 0) lo = 0;
+            _int.Text = hi.ToString();
+            _dec.Text = lo.ToString();
+            Raise();
         }
 
         public void Clear()

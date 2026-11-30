@@ -402,9 +402,19 @@ namespace DDTDesktop
             {
                 return _channel == "全部" || a.Platform == _channel;
             });
+            // 在线的账号永远排最前（其余再按设置里的排序规则）
+            System.Collections.Generic.HashSet<string> onlineSet = null;
+            if (OnlineProvider != null)
+            {
+                try { onlineSet = new System.Collections.Generic.HashSet<string>(OnlineProvider()); }
+                catch { }
+            }
             bool byLastUsed = Settings.Current.SortByLastUsed;
             shown.Sort(delegate (Account x, Account y)
             {
+                bool ox = onlineSet != null && onlineSet.Contains(x.User);
+                bool oy = onlineSet != null && onlineSet.Contains(y.User);
+                if (ox != oy) return ox ? -1 : 1;
                 if (!byLastUsed) return string.CompareOrdinal(x.User, y.User);
                 if (x.LastUsed == "" && y.LastUsed == "") return string.CompareOrdinal(x.User, y.User);
                 if (x.LastUsed == "") return 1;
@@ -415,15 +425,6 @@ namespace DDTDesktop
             _countLabel.Text = "共 " + shown.Count + " 个账号" + (_channel == "全部" ? "" : "（" + _channel + "）");
 
             _selectedIdx = -1;
-            System.Collections.Generic.HashSet<string> onlineSet = null;
-            if (OnlineProvider != null)
-            {
-                try
-                {
-                    onlineSet = new System.Collections.Generic.HashSet<string>(OnlineProvider());
-                }
-                catch { }
-            }
 
             foreach (var a in shown)
             {
@@ -609,7 +610,7 @@ namespace DDTDesktop
 
             // 卡片「启动中」：双击 → 标签真正就绪之间有明显延迟，先在卡片上给出反馈
             AccountCard startCard = _cards.Find(c => c.Data == accRef);
-            if (Settings.Current.ShowStartingHint && startCard != null)
+            if (startCard != null)
             {
                 startCard.Starting = true;
                 startCard.Invalidate();

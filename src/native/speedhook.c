@@ -1,4 +1,4 @@
-// speedhook32.dll —— 被注入到 CEF 的 Flash 插件进程（--type=ppapi）里，
+﻿// speedhook32.dll —— 被注入到 CEF 的 Flash 插件进程（--type=ppapi）里，
 // 通过改写 Flash 模块的导入表（IAT）把时间函数换成按倍速缩放的实现。
 //
 // 只改 pepflashplayer.dll 的导入表，不动 Chromium 自己的计时，避免影响网络/IPC 超时。
@@ -63,24 +63,24 @@ static BOOL WINAPI HookQPC(LARGE_INTEGER *p)
 {
     BOOL r = g_realQPC(p);
     if (!r || !p) return r;
-    float k = ratio();
-    if (k == 1.0f) return r;
+    // 始终返回虚拟时钟（倍速=1 也走）：否则从 3x 切回 1x 时时间戳会倒退几分钟，
+    // Flash 的帧循环拿到巨大负 delta 就卡死。scale 函数在切倍速时会重设锚点，保证单调连续。
     double real = (double)p->QuadPart;
-    p->QuadPart = (LONGLONG)scale_q(real);
+    double v = scale_q(real) + 0.5;
+    p->QuadPart = (LONGLONG)v;
     return r;
 }
 
 static DWORD WINAPI HookGTC(void)
 {
     DWORD real = g_realGTC();
-    if (ratio() == 1.0f) return real;
+    // 同上：不再在 1x 时直接返回真实时钟，避免时间倒流
     return (DWORD)((uint32_t)(int64_t)scale_m((double)real));
 }
 
 static DWORD WINAPI HookTGT(void)
 {
     DWORD real = g_realTGT();
-    if (ratio() == 1.0f) return real;
     return (DWORD)((uint32_t)(int64_t)scale_m((double)real));
 }
 
