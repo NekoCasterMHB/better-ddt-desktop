@@ -1,5 +1,7 @@
-﻿// 风力输入区：仿游戏内的风力箭头（单击切换指向）+ 两个大号数字框（十位/个位），
-// 点区域自动聚焦第一个框，输入一位自动跳到第二个框，第二位输完触发计算。
+﻿// 风向控件：只保留仿游戏内的风力箭头（箭头指向 = 风吹向哪边，和游戏一致），
+// 单击切换指向。顺风/逆风不在这里判断 —— 它取决于"我→目标"的方向：
+//   箭头和目标同侧 = 顺风；相反 = 逆风。由 CalcPanel 计算后 SetDownwind 喂进来。
+// 数值不再手输 —— 下方表格按 0~5.0 每 0.1 一档列出角度/力度。
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -9,176 +11,91 @@ namespace DDTDesktop
 {
     public class WindInput : Control
     {
-        readonly TextBox _int = new TextBox();
-        readonly TextBox _dec = new TextBox();
-        bool _left;   // 箭头朝左
+        bool _left;   // 箭头朝左（逆风）
 
         public event EventHandler ValueChanged;
+
+        public bool Left { get { return _left; } }      // 箭头朝左
+
+        bool? _downwind;   // true=顺风 / false=逆风 / null=还没选发射位和目标
+
+        /// <summary>由 CalcPanel 按「我→目标」方向判定后设置</summary>
+        public void SetDownwind(bool? downwind)
+        {
+            if (_downwind == downwind) return;
+            _downwind = downwind;
+            Invalidate();
+        }
 
         public WindInput()
         {
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer
                    | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
-            BackColor = Theme.Bg;
+            BackColor = Theme.Panel;
             Cursor = Cursors.Hand;
-
-            SetupBox(_int, 0);
-            SetupBox(_dec, 1);
-
-            _int.TextChanged += delegate { Raise(); };
-            _dec.TextChanged += delegate { Raise(); };
-
-            Controls.Add(_int);
-            Controls.Add(_dec);
         }
 
-        void SetupBox(TextBox b, int which)
-        {
-            b.MaxLength = 1;
-            b.TextAlign = HorizontalAlignment.Center;
-            b.BorderStyle = BorderStyle.FixedSingle;
-            b.Font = new Font("Segoe UI", 14F, FontStyle.Bold);
-            b.BackColor = Theme.Panel;
-            b.ForeColor = Theme.TextMain;
-            b.KeyPress += delegate (object s, KeyPressEventArgs e)
-            {
-                if (e.KeyChar == (char)8)        // 退格：清空本格
-                {
-                    e.Handled = true;
-                    if (b.Text.Length > 0) { b.Text = ""; Raise(); }
-                    return;
-                }
-                if (!char.IsDigit(e.KeyChar)) { e.Handled = true; return; }
-
-                e.Handled = true;                 // 自己处理：已有数字时直接替换
-                b.Text = e.KeyChar.ToString();
-                b.SelectAll();
-
-                // 整数位输完自动跳到小数位；小数位输完就停在原地
-                if (which == 0) { _dec.Focus(); _dec.SelectAll(); }
-                Raise();
-            };
-            b.Enter += delegate { b.SelectAll(); };   // 进焦点即全选，直接打字就是替换
-        }
-
-        /// <summary>当前风力：整数位 + 小数位（比如 2 / 3 → 2.3）</summary>
-        public double Wind
-        {
-            get
-            {
-                int hi = ParseDigit(_int.Text), lo = ParseDigit(_dec.Text);
-                return hi + lo / 10.0;
-            }
-        }
-
-        /// <summary>箭头是否朝左（朝左按逆风处理）</summary>
-        public bool Left { get { return _left; } }
-
-        /// <summary>带符号的风力：朝左为负</summary>
-        public double SignedWind { get { return _left ? -Wind : Wind; } }
-
-        static int ParseDigit(string s)
-        {
-            int v;
-            return (!string.IsNullOrEmpty(s) && int.TryParse(s, out v)) ? v : 0;
-        }
-
-        /// <summary>自动填值（OCR 用）：left=逆风，wind=0.0~9.9</summary>
+        /// <summary>由风力识别调用：只采纳方向（数值由表格给出）</summary>
         public void SetValue(bool left, double wind)
         {
+            if (_left == left) return;
             _left = left;
-            int hi = (int)Math.Floor(wind);
-            int lo = (int)Math.Round((wind - hi) * 10);
-            if (hi > 9) hi = 9;
-            if (lo > 9) lo = 9;
-            if (lo < 0) lo = 0;
-            _int.Text = hi.ToString();
-            _dec.Text = lo.ToString();
-            Raise();
-        }
-
-        public void Clear()
-        {
-            _int.Text = "";
-            _dec.Text = "";
-        }
-
-        public void FocusFirst() { try { _int.Focus(); } catch { } }
-
-        void Raise()
-        {
             Invalidate();
             if (ValueChanged != null) ValueChanged(this, EventArgs.Empty);
         }
 
-        Rectangle ArrowRect { get { return new Rectangle(40, 6, 40, 26); } }
-
-        /// <summary>线框箭头（主干 + 箭头两条边，圆头圆角），等价于 Lucide 的 arrow-left/right</summary>
-        static void DrawArrow(Graphics g, Rectangle r, bool left)
+        public void Clear()
         {
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            using (var pen = new Pen(Color.FromArgb(210, 216, 232), 2f))
-            {
-                pen.StartCap = LineCap.Round;
-                pen.EndCap = LineCap.Round;
-                pen.LineJoin = LineJoin.Round;
-
-                float cy = r.Top + r.Height / 2f;
-                float x0 = r.Left + 3, x1 = r.Right - 3;
-                float head = 6f;
-
-                g.DrawLine(pen, x0, cy, x1, cy);
-                if (!left)
-                    g.DrawLines(pen, new[]
-                    {
-                        new PointF(x1 - head, cy - head), new PointF(x1, cy),
-                        new PointF(x1 - head, cy + head)
-                    });
-                else
-                    g.DrawLines(pen, new[]
-                    {
-                        new PointF(x0 + head, cy - head), new PointF(x0, cy),
-                        new PointF(x0 + head, cy + head)
-                    });
-            }
+            if (!_left) return;
+            _left = false;
+            Invalidate();
+            if (ValueChanged != null) ValueChanged(this, EventArgs.Empty);
         }
 
-        protected override void OnMouseDown(MouseEventArgs e)
-        {
-            base.OnMouseDown(e);
-            if (ArrowRect.Contains(e.Location))
-            {
-                _left = !_left;       // 单击切换风向
-                Raise();
-                return;
-            }
-            FocusFirst();             // 点这块区域 → 直接开始输入
-        }
+        public void FocusFirst() { }
 
-        protected override void OnResize(EventArgs e)
+        protected override void OnMouseUp(MouseEventArgs e)
         {
-            base.OnResize(e);
-            int x = 100;
-            int y = 5;
-            _int.SetBounds(x, y, 38, 28);
-            _dec.SetBounds(x + 52, y, 38, 28);
+            base.OnMouseUp(e);
+            if (e.Button != MouseButtons.Left) return;
+            _left = !_left;
+            Invalidate();
+            if (ValueChanged != null) ValueChanged(this, EventArgs.Empty);
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            using (var b = new SolidBrush(Theme.Panel)) g.FillRectangle(b, 0, 0, Width, Height);
+            using (var b = new SolidBrush(Theme.Panel)) g.FillRectangle(b, ClientRectangle);
 
+            // 标签
             using (var b = new SolidBrush(Theme.TextDim))
-                g.DrawString("风力", new Font("Microsoft YaHei UI", 8F), b, 6, 14);
+                g.DrawString("风向", new Font("Segoe UI", 8.5F), b, 2, Height / 2f - 8);
 
-            // 箭头：开源线框图标风格（Lucide arrow-left/right 的几何），单击切换方向
-            DrawArrow(g, ArrowRect, _left);
+            // 箭头（外框 + 三角形）
+            float cx = Width / 2f + 10, cy = Height / 2f;
+            const float len = 26f;
+            using (var pen = new Pen(Theme.TextMain, 2f))
+            {
+                float dir = _left ? -1 : 1;
+                g.DrawLine(pen, cx - len * dir / 2, cy, cx + len * dir / 2, cy);
+                var pts = new[]
+                {
+                    new PointF(cx + len * dir / 2, cy),
+                    new PointF(cx + len * dir / 2 - 8 * dir, cy - 6),
+                    new PointF(cx + len * dir / 2 - 8 * dir, cy + 6),
+                };
+                using (var b = new SolidBrush(Theme.TextMain)) g.FillPolygon(b, pts);
+            }
 
-            // 小数点
-            using (var b = new SolidBrush(Theme.TextMain))
-                g.DrawString(".", new Font("Segoe UI", 14F, FontStyle.Bold), b, 139, 3);
+            // 顺/逆风：只对"我→目标"而言（箭头方向本身和游戏一致）
+            string rel = _downwind == true ? "顺风" : _downwind == false ? "逆风" : "—";
+            Color relColor = _downwind == true ? Theme.AccentHover
+                           : _downwind == false ? Theme.TextDim : Theme.TextDim;
+            using (var b = new SolidBrush(relColor))
+                g.DrawString(rel, new Font("Microsoft YaHei UI", 9F, FontStyle.Bold), b,
+                    new RectangleF(Width - 62, Height / 2f - 10, 56, 20));
         }
     }
 }

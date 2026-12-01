@@ -42,14 +42,30 @@ namespace DDTDesktop
                     return;
                 }
 
-                string key = AppInfo.Version + "-" + s.Length.ToString("x");
+                // 固定目录 + 直接覆盖：不再按版本建独立文件夹（旧版会留下一堆几百 MB 的运行库）
                 string baseDir = Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                     "BetterDDTDesktop", "runtime");
-                string rt = Path.Combine(baseDir, key);
+                string rt = Path.Combine(baseDir, "current");
+                string stamp = AppInfo.Version + "-" + s.Length.ToString("x");
+                string markPath = Path.Combine(rt, "version.txt");
 
-                if (!File.Exists(Path.Combine(rt, "libcef.dll")))
-                    WithSplash(delegate { Extract(s, rt); });
+                string installed = "";
+                try { if (File.Exists(markPath)) installed = File.ReadAllText(markPath).Trim(); } catch { }
+                bool need = !File.Exists(Path.Combine(rt, "libcef.dll")) || installed != stamp;
+
+                if (need)
+                {
+                    WithSplash(delegate
+                    {
+                        try { Extract(s, rt, stamp); }
+                        catch
+                        {
+                            // 运行库被另一个实例占用（无法覆盖）：继续用旧目录跑，下次空闲时再覆盖
+                            if (!File.Exists(Path.Combine(rt, "libcef.dll"))) throw;
+                        }
+                    });
+                }
 
                 Paths.Init(rt, true);
             }
@@ -62,19 +78,44 @@ namespace DDTDesktop
             AppDomain.CurrentDomain.AssemblyResolve += ResolveFromRuntime;
         }
 
-        static void Extract(Stream s, string rt)
+        static void Extract(Stream s, string rt, string stamp)
         {
-            string tmp = rt + ".tmp";
+            string tmp = rt + ".new";
             try { if (Directory.Exists(tmp)) Directory.Delete(tmp, true); } catch { }
             Directory.CreateDirectory(tmp);
             string zip = Path.Combine(tmp, "runtime.zip");
             using (var f = File.Create(zip)) s.CopyTo(f);
             ZipFile.ExtractToDirectory(zip, tmp);
             File.Delete(zip);
+            try { File.WriteAllText(Path.Combine(tmp, "version.txt"), stamp); } catch { }
 
             try { Directory.CreateDirectory(Path.GetDirectoryName(rt)); } catch { }
-            try { if (Directory.Exists(rt)) Directory.Delete(rt, true); } catch { }
-            Directory.Move(tmp, rt);
+
+            // 覆盖：旧目录先挪走再换新的；如果旧目录被占用（另一个实例在跑），
+            // 这次就放弃覆盖、退回旧运行库，别把正在用的文件删坏
+            string old = rt + ".old";
+            try { if (Directory.Exists(old)) Directory.Delete(old, true); } catch { }
+            bool moved = false;
+            if (Directory.Exists(rt))
+            {
+                if (!File.Exists(Path.Combine(rt, "libcef.dll")))
+                {
+                    try { Directory.Delete(rt, true); } catch { }
+                }
+                else
+                {
+                    try { Directory.Move(rt, old); moved = true; } catch { }
+                }
+                if (!moved) throw new IOException("运行库目录被占用，暂时无法覆盖");
+            }
+
+            try { Directory.Move(tmp, rt); }
+            catch
+            {
+                if (moved) { try { Directory.Move(old, rt); } catch { } }
+                throw;
+            }
+            try { if (Directory.Exists(old)) Directory.Delete(old, true); } catch { }
         }
 
         /// <summary>解压/首次启动时给个提示，避免用户以为没反应又点一次</summary>

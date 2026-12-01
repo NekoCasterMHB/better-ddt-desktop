@@ -24,6 +24,20 @@ namespace DDTDesktop
         public Func<List<PassEntry>> Provider;
 
         readonly IconButton _closeBtn = new IconButton();
+        readonly CheckBox _autoOpen = new CheckBox();
+
+        /// <summary>顶部「启动时自动开启」勾选状态</summary>
+        public bool AutoOpenOn
+        {
+            get { return _autoOpen.Checked; }
+            set { _autoOpen.Checked = value; }
+        }
+
+        /// <summary>账号级开关变化（回合行为 / 自动准备）后回调主窗体刷新渲染策略</summary>
+        public event EventHandler RoomAutoToggled;
+
+        /// <summary>启动时自动打开本面板（写回设置）</summary>
+        public event EventHandler AutoOpenChanged;
         readonly Panel _list = new Panel();
         readonly Label _empty = new Label();
 
@@ -42,9 +56,20 @@ namespace DDTDesktop
             _closeBtn.FlatAppearance.BorderSize = 0;
             _closeBtn.Cursor = Cursors.Hand;
             _closeBtn.Click += delegate { if (CloseRequested != null) CloseRequested(this, EventArgs.Empty); };
+
+            _autoOpen.Text = "启动时自动开启多开助手";
+            _autoOpen.ForeColor = Theme.TextDim;
+            _autoOpen.Font = new Font("Segoe UI", 8.5F);
+            _autoOpen.AutoSize = true;
+            _autoOpen.BackColor = Color.Transparent;
+            _autoOpen.CheckedChanged += delegate
+            {
+                if (AutoOpenChanged != null) AutoOpenChanged(this, EventArgs.Empty);
+            };
+            Controls.Add(_autoOpen);
             _closeBtn.MouseEnter += delegate { _closeBtn.ForeColor = Theme.Err; };
             _closeBtn.MouseLeave += delegate { _closeBtn.ForeColor = Theme.TextDim; };
-            Controls.Add(_closeBtn);
+            // 关闭按钮已移到右侧选项卡 tab 上（×），面板内不再显示 _closeBtn.Visible = false;
 
             _list.BackColor = Theme.Panel;
             _list.AutoScroll = true;
@@ -82,6 +107,8 @@ namespace DDTDesktop
             for (int i = list.Count - 1; i >= 0; i--)
             {
                 var row = new PassRow(list[i]) { Dock = DockStyle.Top };
+                // 开关变化要通知主窗体（房间托管需要据此启用定时器/保持后台渲染）
+                row.Toggled += delegate { if (RoomAutoToggled != null) RoomAutoToggled(this, EventArgs.Empty); };
                 _list.Controls.Add(row);
             }
             _empty.Visible = list.Count == 0;
@@ -98,8 +125,9 @@ namespace DDTDesktop
         {
             int h = Height;
             _closeBtn.Location = new Point(Width - 38, 7);
-            _list.Bounds = new Rectangle(0, 62, Width, Math.Max(0, h - 62));
-            _empty.Bounds = new Rectangle(0, 62, Width, Math.Max(0, h - 62));
+            _autoOpen.Location = new Point(12, 8);
+            _list.Bounds = new Rectangle(0, 36, Width, Math.Max(0, h - 36));
+            _empty.Bounds = new Rectangle(0, 36, Width, Math.Max(0, h - 36));
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -107,118 +135,125 @@ namespace DDTDesktop
             base.OnPaint(e);
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-
-            using (var b = new SolidBrush(Theme.TextMain))
-                g.DrawString("自动托管", new Font("Segoe UI", 9.5F, FontStyle.Bold), b, 12, 8);
-            using (var b = new SolidBrush(Theme.TextDim))
-            {
-                g.DrawString("轮到你出手时自动按 P，不切屏", new Font("Segoe UI", 8F), b, 12, 26);
-                g.DrawString("可多账号同时开启，各自独立", new Font("Segoe UI", 8F), b, 12, 42);
-            }
             using (var pen = new Pen(Theme.Border))
-                g.DrawLine(pen, 0, 60, Width, 60);
+                g.DrawLine(pen, 0, 34, Width, 34);
         }
     }
 
-    /// <summary>一行账号卡片：名字 + 备注/账号 + 两个开关（托管 / 准备·开始）</summary>
+    /// <summary>一行账号卡片：名称/账号 → 自动准备勾选 → 回合开始时(下拉) → 倍速(下拉)</summary>
     class PassRow : Control
     {
         public readonly PassEntry Entry;
         public event EventHandler Toggled;
 
-        bool _pass;
+        readonly CheckBox _roomChk = new CheckBox();
+        readonly StyleTags _turn = new StyleTags();
+        readonly SelectBox _speed = new SelectBox();
+        static readonly double[] Speeds = { 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0 };
+
         bool _hot;
 
         public PassRow(PassEntry e)
         {
             Entry = e;
-            _pass = e.Panel != null && e.Panel.AutoPass;
-            Height = 66;
+            Height = 150;
             BackColor = Theme.Panel;
-            Cursor = Cursors.Hand;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
                      ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
-        }
 
-        void DrawSwitch(Graphics g, RectangleF sw, bool on)
-        {
-            Theme.FillRounded(g, sw, 10, on ? Theme.AccentHover : Color.FromArgb(96, 104, 122));
-            using (var b = new SolidBrush(Color.White))
-            using (var path = new GraphicsPath())
+            _roomChk.Text = "自动准备/开始";
+            _roomChk.ForeColor = Theme.TextMain;
+            _roomChk.Font = new Font("Segoe UI", 8.5F);
+            _roomChk.AutoSize = true;
+            _roomChk.BackColor = Color.Transparent;
+            _roomChk.Checked = e.Panel != null && e.Panel.RoomReadyAuto;
+            _roomChk.CheckedChanged += delegate
             {
-                float cx = on ? sw.Right - 10 : sw.Left + 10;
-                path.AddEllipse(cx - 7, sw.Top + 3, 14, 14);
-                g.FillPath(b, path);
-            }
+                if (Entry.Panel != null) Entry.Panel.RoomReadyAuto = _roomChk.Checked;
+                if (Toggled != null) Toggled(this, EventArgs.Empty);
+            };
+            Controls.Add(_roomChk);
+
+            // 回合开始时的动作：做成标签切换（比下拉更直观）
+            _turn.BackColor = Theme.Card;
+            _turn.ChipBack = Theme.Panel;
+            _turn.SetItems(new[] { "切屏", "自动 pass", "1+2 自埋" },
+                           e.Panel == null ? "切屏" : TurnLabel(e.Panel.Turn));
+            _turn.SelectedChanged += delegate
+            {
+                if (Entry.Panel != null) Entry.Panel.Turn = (GamePanel.TurnBehavior)_turn.SelectedIndex;
+                if (Toggled != null) Toggled(this, EventArgs.Empty);
+            };
+            Controls.Add(_turn);
+
+            var names = new string[Speeds.Length];
+            for (int i = 0; i < Speeds.Length; i++) names[i] = Speeds[i].ToString("0.0") + "x";
+            _speed.Items = names;
+            double cur = e.Panel == null ? 1.0 : e.Panel.Speed;
+            int si = 0;
+            for (int i = 0; i < Speeds.Length; i++) if (Math.Abs(Speeds[i] - cur) < 0.01) { si = i; break; }
+            _speed.SetSelected(si);
+            _speed.Changed += delegate
+            {
+                if (Entry.Panel != null) SpeedEngine.SetSpeed(Entry.Panel, Speeds[_speed.SelectedIndex]);
+            };
+            Controls.Add(_speed);
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            using (var b = new SolidBrush(Theme.Panel))
-                g.FillRectangle(b, ClientRectangle);
+            using (var b = new SolidBrush(Theme.Panel)) g.FillRectangle(b, ClientRectangle);
 
-            var card = new RectangleF(6, 4, Width - 12, Height - 10);
+            var card = new RectangleF(6, 3, Width - 12, Height - 8);
             Theme.FillRounded(g, card, 6, _hot ? Theme.CardHover : Theme.Card);
+            Theme.DrawRounded(g, card, 6, Theme.Border, 1f);
 
-            // 右侧列：上面文案「自动 P」，下面开关（上下结构），右边留 14px 边距
-            const float padR = 14f;
-            float rightColLeft = Width - padR - 38f;
-            var sw = new RectangleF(rightColLeft, 30, 38, 20);
-            DrawSwitch(g, sw, _pass);
-
-            // 左侧：名称 + 备注（与右侧列之间留 16px 间隔）
-            float textW = Math.Max(40f, rightColLeft - 18f - 16f);
             var sf = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
+            using (var nameFont = new Font("Segoe UI", 9.5F, FontStyle.Bold))
             using (var b = new SolidBrush(Theme.TextMain))
-                g.DrawString(Entry.Title ?? "", new Font("Segoe UI", 10F, FontStyle.Bold), b,
-                    new RectangleF(18, 10, textW, 20), sf);
-            if (!string.IsNullOrEmpty(Entry.Sub) && Entry.Sub != Entry.Title)
             {
-                using (var b = new SolidBrush(Theme.TextDim))
-                    g.DrawString(Entry.Sub, new Font("Segoe UI", 8.5F), b,
-                        new RectangleF(18, 32, textW, 18), sf);
+                string title = Entry.Title ?? "";
+                var sz = g.MeasureString(title, nameFont);
+                float tw = Math.Min(sz.Width, Width - 60f);
+                g.DrawString(title, nameFont, b, new RectangleF(16, 8, tw, 18), sf);
+                if (!string.IsNullOrEmpty(Entry.Sub) && Entry.Sub != Entry.Title)
+                {
+                    using (var b2 = new SolidBrush(Theme.TextDim))
+                        g.DrawString(Entry.Sub, new Font("Segoe UI", 7.5F), b2,
+                            new RectangleF(16 + tw + 6, 10, Math.Max(20, Width - 30 - tw - 6), 16), sf);
+                }
             }
 
-            // 开关正上方的文案
-            var sfC = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-            using (var b = new SolidBrush(_pass ? Theme.AccentHover : Theme.TextDim))
-                g.DrawString("自动 P", new Font("Segoe UI", 8.5F), b,
-                    new RectangleF(rightColLeft - 20, 8, 78, 20), sfC);
-        }
-
-        protected override void OnMouseEnter(EventArgs e)
-        {
-            base.OnMouseEnter(e);
-            _hot = true;
-            Invalidate();
-        }
-
-        protected override void OnMouseLeave(EventArgs e)
-        {
-            base.OnMouseLeave(e);
-            _hot = false;
-            Invalidate();
-        }
-
-        protected override void OnMouseClick(MouseEventArgs e)
-        {
-            base.OnMouseClick(e);
-            if (e.Button != MouseButtons.Left) return;
-            // 右侧开关 = 托管；点整行其它位置也切托管（保持整行可点）
-            if (e.X >= Width - 62)
+            // 标签
+            using (var b = new SolidBrush(Theme.TextDim))
             {
-                _pass = !_pass;
-                if (Entry.Panel != null) Entry.Panel.AutoPass = _pass;
-                Invalidate();
-                if (Toggled != null) Toggled(this, EventArgs.Empty);
-                return;
+                g.DrawString("回合开始时", new Font("Segoe UI", 8F), b, new RectangleF(16, 62, 120, 16), sf);
+                g.DrawString("倍速", new Font("Segoe UI", 8F), b, new RectangleF(16, 110, 30, 16), sf);
             }
-            _pass = !_pass;
-            if (Entry.Panel != null) Entry.Panel.AutoPass = _pass;
-            Invalidate();
-            if (Toggled != null) Toggled(this, EventArgs.Empty);
         }
+
+        static string TurnLabel(GamePanel.TurnBehavior t)
+        {
+            switch (t)
+            {
+                case GamePanel.TurnBehavior.AutoPass: return "自动 pass";
+                case GamePanel.TurnBehavior.AutoBury: return "1+2 自埋";
+                default: return "切屏";
+            }
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            _roomChk.Location = new Point(14, 32);
+            int tw = Math.Max(40, Width - 32);
+            _turn.Bounds = new Rectangle(16, 78, tw, Math.Max(22, _turn.Measure(tw)));
+            _speed.Bounds = new Rectangle(50, 108, 78, 24);
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); _hot = true; Invalidate(); }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); _hot = false; Invalidate(); }
     }
 }

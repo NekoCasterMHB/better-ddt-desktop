@@ -247,6 +247,9 @@ namespace DDTDesktop
     {
         public event EventHandler<LoginSuccessArgs> LoginSuccess;
 
+        /// <summary>卡片菜单「清空缓存」（MainForm 注入：负责二次确认和删除）</summary>
+        public event Action<Account> ClearCacheRequested;
+
         /// <summary>返回当前在线的账号列表（MainForm 注入）</summary>
         public Func<System.Collections.Generic.IEnumerable<string>> OnlineProvider;
 
@@ -278,7 +281,7 @@ namespace DDTDesktop
             _wsIcon.AutoSize = true;
             Controls.Add(_wsIcon);
 
-            _wsTitle.Text = "账号工作台";
+            _wsTitle.Text = "账号列表";
             _wsTitle.Font = new Font("Segoe UI", 14F, FontStyle.Bold);
             _wsTitle.ForeColor = Theme.TextMain;
             _wsTitle.AutoSize = true;
@@ -485,13 +488,23 @@ namespace DDTDesktop
 
             var edit = new ToolStripMenuItem("编辑");
             edit.Click += delegate { EditAccount(card.Data); };
+            var clear = new ToolStripMenuItem("清空缓存");
+            clear.Click += delegate { if (ClearCacheRequested != null) ClearCacheRequested(card.Data); };
             var del = new ToolStripMenuItem("删除");
             del.ForeColor = Theme.Err;
             del.Click += delegate { DeleteAccount(card.Data); };
 
             menu.Items.Add(edit);
+            menu.Items.Add(clear);
             menu.Items.Add(del);
             menu.Show(Cursor.Position);
+        }
+
+        /// <summary>供主窗体更新底部状态文字（如清空缓存结果）</summary>
+        public void SetStatus(string text, bool error)
+        {
+            _status.ForeColor = error ? Theme.Err : Theme.Ok;
+            _status.Text = text;
         }
 
         void EditAccount(Account a)
@@ -636,7 +649,7 @@ namespace DDTDesktop
                         _status.ForeColor = Theme.Ok;
                         _status.Text = "登录成功，已在上方标签页打开游戏";
                         if (LoginSuccess != null)
-                            LoginSuccess(this, new LoginSuccessArgs { User = user, GameUrl = r.GameUrl, Note = accRef.Note });
+                            LoginSuccess(this, new LoginSuccessArgs { User = user, GameUrl = r.GameUrl, Note = accRef.Note, Platform = accRef.Platform });
                     }
                     else
                     {

@@ -51,6 +51,27 @@ namespace DDTDesktop
     /// 不显示焦点虚框的按钮：标题栏上的图标按钮被点击后会获得焦点，
     /// WinForms 默认会在按钮内部画出焦点矩形（就是那条方框线），这里禁掉。
     /// </summary>
+    /// <summary>带图标的高亮按钮（Segoe MDL2 图标 + 中文文字，自绘避免字体混排问题）</summary>
+    public class AssistButton : IconButton
+    {
+        public string Glyph = "";     // Game controller（手柄）
+        public string Label = "多开助手";
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            var g = e.Graphics;
+            using (var b = new SolidBrush(BackColor)) g.FillRectangle(b, ClientRectangle);
+            Color fg = Enabled ? ForeColor : Color.Gray;
+            using (var gf = new Font("Segoe MDL2 Assets", 10.5F))
+            using (var tb = new SolidBrush(fg))
+                g.DrawString(Glyph, gf, tb, 9, (Height - gf.Height) / 2f - 1);
+            using (var tf = new Font("Microsoft YaHei UI", 8.5F, FontStyle.Bold))
+            using (var tb = new SolidBrush(fg))
+                g.DrawString(Label, tf, tb, 29, (Height - tf.Height) / 2f - 1);
+        }
+    }
+
     public class IconButton : Button
     {
         public IconButton()

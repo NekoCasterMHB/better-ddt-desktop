@@ -21,3 +21,8 @@ Data/
 # 根目录临时截图（文档截图在 docs/screenshots 下单独放行）
 /*.png
 !docs/screenshots/*.png
+
+# 模拟器/校验程序的临时产物
+tools/sim/out.txt
+tools/sim/icons.png
+tools/sim/*.png

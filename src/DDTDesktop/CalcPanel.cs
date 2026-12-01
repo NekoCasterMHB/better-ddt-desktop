@@ -12,7 +12,7 @@ namespace DDTDesktop
 {
     public class CalcPanel : Panel
     {
-        const int HeadH = 40;
+        const int HeadH = 8;   // 标题已去掉（tab 上已标明），只留一条分隔线
 
         readonly IconButton _closeBtn = new IconButton();
         readonly Label _lblTeam = new Label();
@@ -27,10 +27,17 @@ namespace DDTDesktop
         readonly Button _customBtn = new Button();
         int _selfTeam = -1;                        // -1 未选 / 0 红队 / 1 蓝队
         int _targetTeam = -1;                      // 当前目标所属队伍（0红/1蓝/-1未知）
+        int _selSelfIdx = -1;                      // 发射位按钮高亮索引（唯一）
+        int _selTargetTeam = -1;                   // 目标按钮高亮：队伍 + 索引（唯一）
+        int _selTargetIdx = -1;
         PointF[] _lastRed = new PointF[0];         // 最近一次识别（ROI 坐标）
         PointF[] _lastBlue = new PointF[0];
         readonly MiniMapCanvas _map = new MiniMapCanvas();
-        readonly StyleTable _table = new StyleTable();
+        readonly StyleTags _tags = new StyleTags();
+        readonly WindTable _windTable = new WindTable();
+        readonly CheckBox _tapFire = new CheckBox();
+        List<WindTable.Row> _rows = new List<WindTable.Row>();
+        bool _tapFiring;
         const string NL = "\n";
         readonly WindInput _wind = new WindInput();
         WindOcr.Result _windOcr;
@@ -64,6 +71,10 @@ namespace DDTDesktop
         int _lastCaptureMs;        // 上一次截图耗时（毫秒）
         int _slowSkip;             // 截图过慢后要跳过的轮数
 
+        readonly Panel _body = new Panel();          // 可滚动内容区
+        readonly ThinScrollBar _scroll = new ThinScrollBar();
+        int _bodyHeight;
+
         public Func<GamePanel> GetActivePanel;
         public event EventHandler CloseRequested;
 
@@ -74,15 +85,27 @@ namespace DDTDesktop
             BackColor = Theme.Panel;
             Visible = false;
 
-            var title = new Label
+            _body.BackColor = Theme.Panel;
+            _body.AutoScroll = false;
+            Controls.Add(_body);
+
+            _scroll.Width = 6;
+            _scroll.ValueChanged += delegate
             {
-                Text = "屏距计算",
-                ForeColor = Theme.TextMain,
-                Font = new Font("Segoe UI", 10F, FontStyle.Bold),
-                Location = new Point(14, 11),
-                AutoSize = true,
+                _body.Top = HeadH + 4 - Math.Max(0, _scroll.Value);
             };
-            Controls.Add(title);
+            Controls.Add(_scroll);
+
+            // 点空白/画布/表格后把焦点还给游戏（风力输入框除外，那里要打字）
+            MouseUp += delegate { ReturnFocusToGame(); };
+            _body.MouseUp += delegate { ReturnFocusToGame(); };
+            _map.MouseUp += delegate { ReturnFocusToGame(); };
+            _tags.MouseUp += delegate { ReturnFocusToGame(); };
+            _windTable.MouseUp += delegate { ReturnFocusToGame(); };
+            _step.MouseUp += delegate { ReturnFocusToGame(); };
+            _dist.MouseUp += delegate { ReturnFocusToGame(); };
+            _advice.MouseUp += delegate { ReturnFocusToGame(); };
+            _detail.MouseUp += delegate { ReturnFocusToGame(); };
 
             _closeBtn.Text = "\uE8BB";
             _closeBtn.Font = new Font("Segoe MDL2 Assets", 10F);
@@ -92,7 +115,7 @@ namespace DDTDesktop
             _closeBtn.FlatStyle = FlatStyle.Flat;
             _closeBtn.FlatAppearance.BorderSize = 0;
             _closeBtn.Click += delegate { if (CloseRequested != null) CloseRequested(this, EventArgs.Empty); };
-            Controls.Add(_closeBtn);
+            // 关闭按钮已移到右侧选项卡 tab 上（×），面板内不再显示 _closeBtn.Visible = false;
 
             _auto.Interval = 2000;
             _auto.Tick += delegate { AutoRefresh(); };
@@ -122,10 +145,10 @@ namespace DDTDesktop
             }
             _teamRed.Click += delegate { SetSelfTeam(0); };
             _teamBlue.Click += delegate { SetSelfTeam(1); };
-            Controls.Add(_lblTeam); Controls.Add(_teamRed); Controls.Add(_teamBlue);
-            Controls.Add(_lblMe); Controls.Add(_meFlow);
-            Controls.Add(_lblFoeRed); Controls.Add(_foeRed);
-            Controls.Add(_lblFoeBlue); Controls.Add(_foeBlue);
+            _body.Controls.Add(_lblTeam); _body.Controls.Add(_teamRed); _body.Controls.Add(_teamBlue);
+            _body.Controls.Add(_lblMe); _body.Controls.Add(_meFlow);
+            _body.Controls.Add(_lblFoeRed); _body.Controls.Add(_foeRed);
+            _body.Controls.Add(_lblFoeBlue); _body.Controls.Add(_foeBlue);
 
             _customBtn.Text = "自定义";
             _customBtn.Size = new Size(52, 20);
@@ -142,40 +165,61 @@ namespace DDTDesktop
                 _map.PickMode = MiniMapCanvas.PickModes.Target;
                 _step.Text = "在图上点一下目标位置（自动吸附圆点）";
             };
-            Controls.Add(_customBtn);
+            _body.Controls.Add(_customBtn);
 
-            Controls.Add(_map);
+            _body.Controls.Add(_map);
             _map.Picked += delegate { OnPicked(); };
 
             _wind.ValueChanged += delegate { Recalc(); };
-            Controls.Add(_wind);
+            _body.Controls.Add(_wind);
 
             _step.ForeColor = Theme.TextDim;
             _step.Font = new Font("Microsoft YaHei UI", 8F);
             _step.AutoSize = false;
             _step.Text = "第 1 步：点「获取小地图」";
-            Controls.Add(_step);
+            _body.Controls.Add(_step);
 
             _dist.ForeColor = Theme.TextMain;
             _dist.Font = new Font("Microsoft YaHei UI", 9.5F, FontStyle.Bold);
             _dist.AutoSize = false;
             _dist.Text = "屏距 — · 高差 —";
-            Controls.Add(_dist);
+            _body.Controls.Add(_dist);
 
-            _table.SetData(DdtFormula.Styles, new double[0], new double[0], "65度");
-            _table.SelectionChanged += delegate { Recalc(); };
-            Controls.Add(_table);
+            _tags.SetItems(DdtFormula.Styles, "高抛");
+            _tags.SelectedChanged += delegate { Recalc(); };
+            _body.Controls.Add(_tags);
+
+            // 点击风力表某一行 → 用该行力度直接代打（读「力度帮打」面板的校准值）
+            _tapFire.Text = "点击表格行直接代打";
+            _tapFire.ForeColor = Theme.TextDim;
+            _tapFire.Font = new Font("Microsoft YaHei UI", 8F);
+            _tapFire.BackColor = Color.Transparent;
+            _tapFire.AutoSize = false;
+            _tapFire.Checked = Settings.Current.CalcTapFire;
+            _tapFire.CheckedChanged += delegate
+            {
+                Settings.Current.CalcTapFire = _tapFire.Checked;
+                Settings.Current.Save();
+            };
+            _body.Controls.Add(_tapFire);
+
+            _windTable.RowClicked += delegate (object s2, int idx)
+            {
+                if (!_tapFire.Checked) return;
+                TapFire(idx);
+            };
+            _body.Controls.Add(_windTable);
 
             _advice.ForeColor = Theme.AccentHover;
             _advice.Font = new Font("Segoe UI", 11.5F, FontStyle.Bold);
             _advice.AutoSize = false;
             _advice.Text = "角度 — · 力度 —";
-            Controls.Add(_advice);
+            _body.Controls.Add(_advice);
 
             _detail.ForeColor = Theme.TextDim;
             _detail.Font = new Font("Microsoft YaHei UI", 7.5F);
             _detail.AutoSize = false;
-            Controls.Add(_detail);
+            _body.Controls.Add(_detail);
         }
 
         /// <summary>
@@ -260,7 +304,8 @@ namespace DDTDesktop
             if (_lastCaptureMs > 1200) { _slowSkip = 2; AppendDiag(DateTime.Now.ToString("HH:mm:ss") + " 截图过慢 " + _lastCaptureMs + "ms，跳过 2 轮"); }
             if (SpaceDown) return;   // 正在按住空格蓄力：不截图、不抢焦点，避免打断
 
-            gp.FocusGame();   // 先把焦点还给游戏页，避免失焦时截到静止画面
+            // 不抢焦点：页面侧有 KeepActiveBrowser 兜着（失焦也不会停帧），
+            // 每 3 秒把焦点从游戏/输入框抢走只会打断打字。
             _busy = true;
             System.Threading.ThreadPool.QueueUserWorkItem(delegate
             {
@@ -330,7 +375,7 @@ namespace DDTDesktop
         {
             foreach (var c in new Control[] { _lblTeam, _teamRed, _teamBlue, _lblMe, _meFlow,
                                               _lblFoeRed, _foeRed, _lblFoeBlue, _foeBlue, _customBtn,
-                                              _wind, _dist, _advice, _table, _detail })
+                                              _wind, _dist, _advice, _tags, _tapFire, _windTable, _detail })
                 c.Visible = ok;
         }
 
@@ -358,49 +403,100 @@ namespace DDTDesktop
         /// <summary>根据识别结果重建按钮：发射位一行（己方颜色）+ 目标红/蓝两行（按 X 从左到右）</summary>
         void FillTeamRows()
         {
+            SyncSelectionIndex();   // 先算出唯一的「已选中项」，避免多点同时高亮
             if (_selfTeam < 0)
             {
                 _meFlow.Controls.Clear();
                 var hint = new Label { Text = "先选「我是红队 / 蓝队」", ForeColor = Theme.TextDim,
                     Font = new Font("Microsoft YaHei UI", 8F), AutoSize = true };
                 _meFlow.Controls.Add(hint);
-                FillFlow(_foeRed, _map.RedDots, 0, false);
-                FillFlow(_foeBlue, _map.BlueDots, 1, false);
+                FillFlow(_foeRed, _map.RedDots, 0, false, _selTargetTeam == 0 ? _selTargetIdx : -1);
+                FillFlow(_foeBlue, _map.BlueDots, 1, false, _selTargetTeam == 1 ? _selTargetIdx : -1);
+                UpdateCustomButton();
                 return;
             }
-            FillFlow(_meFlow, _selfTeam == 1 ? _map.BlueDots : _map.RedDots, _selfTeam, true);
-            FillFlow(_foeRed, _map.RedDots, 0, false);
-            FillFlow(_foeBlue, _map.BlueDots, 1, false);
+            FillFlow(_meFlow, _selfTeam == 1 ? _map.BlueDots : _map.RedDots, _selfTeam, true, _selSelfIdx);
+            FillFlow(_foeRed, _map.RedDots, 0, false, _selTargetTeam == 0 ? _selTargetIdx : -1);
+            FillFlow(_foeBlue, _map.BlueDots, 1, false, _selTargetTeam == 1 ? _selTargetIdx : -1);
+            UpdateCustomButton();
         }
 
-        void FillFlow(FlowLayoutPanel flow, PointF[] dots, int team, bool isSelf)
+        /// <summary>把「当前发射位/目标」映射成唯一的 (队伍,索引)：按钮高亮只认这个，
+        /// 不再用距离比较（距离比较在圆点靠近时会同时命中好几个）</summary>
+        void SyncSelectionIndex()
+        {
+            _selSelfIdx = -1;
+            _selTargetTeam = -1;
+            _selTargetIdx = -1;
+
+            if (_selfTeam >= 0 && _map.HasFire)
+                _selSelfIdx = IndexOf(_selfTeam == 1 ? _map.BlueDots : _map.RedDots, _map.FirePt);
+
+            if (_map.HasTarget)
+            {
+                int i = IndexOf(_map.RedDots, _map.TargetPt);
+                int j = IndexOf(_map.BlueDots, _map.TargetPt);
+                if (i >= 0) { _selTargetTeam = 0; _selTargetIdx = i; }
+                else if (j >= 0) { _selTargetTeam = 1; _selTargetIdx = j; }
+                // 都对不上 = 自定义点选的目标（不在任何圆点上）
+            }
+        }
+
+        static int IndexOf(PointF[] dots, PointF pt)
+        {
+            if (dots == null) return -1;
+            int best = -1; float bestD = 2.0f * 2.0f;   // 吸附后应完全重合，2px 容差足够
+            for (int i = 0; i < dots.Length; i++)
+            {
+                float d = Dist2(dots[i], pt);
+                if (d <= bestD) { bestD = d; best = i; }
+            }
+            return best;
+        }
+
+        /// <summary>自定义点选的目标不在任何圆点上时，高亮「自定义」按钮</summary>
+        void UpdateCustomButton()
+        {
+            bool custom = _map.HasTarget && _selTargetTeam < 0;
+            _customBtn.BackColor = custom ? Theme.Accent : Theme.Card;
+        }
+
+        /// <summary>某个点是不是「我自己」（发射位）</summary>
+        bool IsSelfPoint(PointF pt)
+        {
+            return _map.HasFire && Dist2(pt, _map.FirePt) < 2.0f;
+        }
+
+        void FillFlow(FlowLayoutPanel flow, PointF[] dots, int team, bool isSelf, int selIdx)
         {
             flow.SuspendLayout();
+            foreach (Control c in flow.Controls) c.Dispose();   // 旧按钮要释放，否则每 2 秒刷新一次会泄漏
             flow.Controls.Clear();
             string colorName = team == 1 ? "蓝" : "红";
             Color dotColor = team == 1 ? Color.FromArgb(46, 62, 110) : Color.FromArgb(110, 52, 52);
             for (int i = 0; i < dots.Length; i++)
             {
                 var pt = dots[i];
+                // 目标行里不显示自己（把自己当目标没有意义）
+                if (!isSelf && IsSelfPoint(pt)) continue;
+                bool selected = i == selIdx;
                 var b = new Button
                 {
-                    Text = colorName + (i + 1),
+                    Text = selected ? "✓" + colorName + (i + 1) : colorName + (i + 1),
                     Tag = pt,
-                    Size = new Size(36, 20),
+                    Size = new Size(selected ? 46 : 36, 20),
                     FlatStyle = FlatStyle.Flat,
                     Font = new Font("Microsoft YaHei UI", 8F),
                     Cursor = Cursors.Hand,
                     Margin = new Padding(1),
+                    BackColor = selected ? Theme.Accent : dotColor,
+                    ForeColor = Color.White,
                 };
                 b.FlatAppearance.BorderSize = 0;
-                bool selected = isSelf ? (_map.HasFire && Dist2(pt, _map.FirePt) < 4)
-                                       : (_map.HasTarget && Dist2(pt, _map.TargetPt) < 4);
-                b.BackColor = selected ? Theme.Accent : dotColor;
-                b.ForeColor = Color.White;
                 b.Click += delegate
                 {
                     if (isSelf) SetSelf(pt); else SetTarget(pt, team);
-                    FillTeamRows();   // 刷新高亮
+                    FillTeamRows();
                 };
                 flow.Controls.Add(b);
             }
@@ -425,7 +521,8 @@ namespace DDTDesktop
             FillTeamRows();
         }
 
-        /// <summary>1v1（双方各一个圆点）：直接按「我是红/蓝队」锁定自己与对手并计算</summary>
+        /// <summary>1v1（双方各一个圆点）：按「我是红/蓝队」直接锁定自己与对手。
+        /// 只填补还没选的项 —— 用户手动选过的目标不会被每 2 秒的刷新改掉。</summary>
         void AutoAssign()
         {
             if (_selfTeam < 0) return;
@@ -433,11 +530,17 @@ namespace DDTDesktop
             var foe = _selfTeam == 1 ? _map.RedDots : _map.BlueDots;
             if (own.Length != 1 || foe.Length != 1) return;
 
-            _map.FirePt = own[0];
-            _map.HasFire = true;
-            _map.TargetPt = foe[0];
-            _map.HasTarget = true;
-            _targetTeam = _selfTeam == 1 ? 0 : 1;
+            if (!_map.HasFire)
+            {
+                _map.FirePt = own[0];
+                _map.HasFire = true;
+            }
+            if (!_map.HasTarget)
+            {
+                _map.TargetPt = foe[0];
+                _map.HasTarget = true;
+                _targetTeam = _selfTeam == 1 ? 0 : 1;
+            }
             UpdateDistance();
         }
 
@@ -454,12 +557,18 @@ namespace DDTDesktop
         {
             _map.FirePt = pt;
             _map.HasFire = true;
+            if (_map.HasTarget && Dist2(pt, _map.TargetPt) < 2.0f)
+            {
+                _map.HasTarget = false;       // 目标和发射位重合（就是自己）→ 作废
+                _targetTeam = -1;
+            }
             UpdateDistance();
             Invalidate();
         }
 
         void SetTarget(PointF pt, int team = -1)
         {
+            if (IsSelfPoint(pt)) return;      // 不能把自己当目标
             _map.TargetPt = pt;
             _map.HasTarget = true;
             _targetTeam = team >= 0 ? team : TeamOfPoint(pt);
@@ -497,21 +606,45 @@ namespace DDTDesktop
 
             // 发射位 = 己方颜色
             PointF[] own = _selfTeam == 1 ? _map.BlueDots : _map.RedDots;
-            if (_map.HasFire && !Nearest(ref _map.FirePt, own))
-                _map.HasFire = false;
+            if (_map.HasFire)
+            {
+                var fp = _map.FirePt;
+                if (Nearest(ref fp, own)) _map.FirePt = fp;
+                else _map.HasFire = false;
+            }
 
-            // 目标 = 原队伍优先（可能是给队友加血），没有就锁最近的任意圆点
+            // 目标 = 原队伍优先（可能是给队友加血），没有就锁最近的任意圆点；
+            // 但永远排除"我自己"——对手消失后不能把自己当目标。
             if (_map.HasTarget)
             {
                 PointF[] pref = _targetTeam == 1 ? _map.BlueDots
                                : _targetTeam == 0 ? _map.RedDots
                                : both;
-                if (!Nearest(ref _map.TargetPt, pref))
+                var tp = _map.TargetPt;
+                if (!NearestExcludingSelf(ref tp, pref))
                 {
-                    if (Nearest(ref _map.TargetPt, both)) _targetTeam = TeamOfPoint(_map.TargetPt);
-                    else _map.HasTarget = false;
+                    if (NearestExcludingSelf(ref tp, both)) _targetTeam = TeamOfPoint(tp);
+                    else { _map.HasTarget = false; _targetTeam = -1; return; }
                 }
+                _map.TargetPt = tp;
             }
+        }
+
+        /// <summary>同 Nearest，但跳过等于"我自己"的点</summary>
+        bool NearestExcludingSelf(ref PointF pt, PointF[] dots)
+        {
+            if (dots == null || dots.Length == 0) return false;
+            float best = float.MaxValue;
+            PointF snap = pt;
+            bool found = false;
+            foreach (var d in dots)
+            {
+                if (IsSelfPoint(d)) continue;
+                float dx = d.X - pt.X, dy = d.Y - pt.Y, dd = dx * dx + dy * dy;
+                if (dd < best) { best = dd; snap = d; found = true; }
+            }
+            if (found) pt = snap;
+            return found;
         }
 
         /// <summary>把 pt 吸附到 dots 里最近的一个；dots 为空返回 false（保持原值不变）</summary>
@@ -540,7 +673,8 @@ namespace DDTDesktop
             if (!_map.HasFire || !_map.HasTarget)
             {
                 _distance = -1; _height = 0;
-                _dist.Text = "屏距 — · 高差 —";
+                _dist.Text = _map.HasFire && !_map.HasTarget ? "无可用目标" : "屏距 — · 高差 —";
+                Recalc();
                 return;
             }
             var f = _map.FirePt;
@@ -557,69 +691,108 @@ namespace DDTDesktop
             Recalc();
         }
 
+        string _calcKey;   // 上一次计算的输入组合，避免每 2 秒重复算 51 行
+
         void Recalc()
         {
-            double wind = _wind.SignedWind;
-            string style = string.IsNullOrEmpty(_table.Selected) ? "65度" : _table.Selected;
-
+            string style = string.IsNullOrEmpty(_tags.Selected) ? "高抛" : _tags.Selected;
             if (_distance <= 0)
             {
-                _advice.Text = "角度 — · 力度 —";
-                _table.SetData(DdtFormula.Styles, new double[0], new double[0], style);
+                _calcKey = null;
+                _advice.Text = _map.HasFire ? "无可用目标" : "屏距 —";
+                _wind.SetDownwind(null);       // 还没选发射/目标：不确定顺逆
+                _windTable.SetRows(null);
+                Relayout();     // 表格收起后要重新排版，否则下面留一片空白
                 return;
             }
 
-            // 一次算完所有打法（角度 + 力度），加上自定义角度那一行
-            int n = DdtFormula.Styles.Length;
-            var angles = new double[n + 1];
-            var powers = new double[n + 1];
-            var unreachable = new List<string>();
-            for (int i = 0; i < n; i++)
-            {
-                string st = DdtFormula.Styles[i];
-                var r = DdtFormula.Suggest(st, _distance, wind, _height, _worldPx);
-                bool ok = DdtFormula.CanReach(st, _distance, _height, _worldPx);
-                angles[i] = r.Angle;
-                powers[i] = ok ? r.Power : 0;     // 0 → 表格里显示「—」
-                if (!ok) unreachable.Add(st);
-            }
-            var custom = DdtFormula.SuggestCustom(_table.CustomAngle > 0 ? _table.CustomAngle : 65, _distance, wind, _height, _worldPx);
-            angles[n] = _table.CustomAngle > 0 ? custom.Angle : 0;
-            powers[n] = _table.CustomAngle > 0 ? custom.Power : 0;
-            _table.SetData(DdtFormula.Styles, angles, powers, style);
+            // 顺风/逆风 = 风向箭头 与「我→目标」方向是否一致：
+            //   目标在右、箭头朝右 → 顺风；目标在左、箭头朝右 → 逆风。
+            // 反高抛是背对目标打的，顺逆反过来。
+            bool arrowLeft = _wind.Left;
+            bool shootLeft = _map.TargetPt.X < _map.FirePt.X;
+            bool downwind = arrowLeft == shootLeft;
+            if (style == "反高抛") downwind = !downwind;
+            _wind.SetDownwind(downwind);
 
-            var a = (_table.Selected == StyleTable.CustomName)
-                ? custom
-                : DdtFormula.Suggest(style, _distance, wind, _height, _worldPx);
-            _advice.Text = "角度 " + Math.Round(a.Angle) + "° · 力度 " + Math.Round(a.Power);
-            var extra = a.Note;
-            if (Math.Abs(a.EffectiveDistance - _distance) > 0.05)
-                extra += "；折算屏距 " + a.EffectiveDistance.ToString("0.0") + " 距";
-            var warn = DdtFormula.Warn(_distance);
-            if (warn.Length > 0) extra += "\n" + warn;
-            // 高差修正明细（弹道模型，作用在力度上；角度保持整数）
+            string key = style + "|" + _distance.ToString("0.000") + "|" + _height.ToString("0.000")
+                       + "|" + (downwind ? "顺" : "逆") + "|" + (arrowLeft ? "L" : "R")
+                       + "|" + _worldPx.ToString("0.0");
+            if (key == _calcKey) return;
+            _calcKey = key;
+            bool canReach = DdtFormula.CanReach(style, _distance, _height, _worldPx);   // 与风力无关，只算一次
+            var rows = new List<WindTable.Row>();
+            for (int i = 0; i <= 50; i++)
+            {
+                double w = i * 0.1;
+                double signed = downwind ? w : -w;   // DdtFormula 约定：正数顺风
+                var r = DdtFormula.Suggest(style, _distance, signed, _height, _worldPx);
+                rows.Add(new WindTable.Row { Wind = w, Angle = r.Angle, Power = r.Power, Reachable = canReach && !r.Unreachable && !double.IsNaN(r.Power) });
+            }
+            _rows = rows;
+            _windTable.SetRows(rows);
+            Relayout();         // 行数变了 → 控件高度/滚动范围跟着变（之前只在 Resize 时算一次，导致只显示一行）
+
+            // 顶部提示：只用 0 风那一行做概览
+            var z = DdtFormula.Suggest(style, _distance, 0, _height, _worldPx);
+            _advice.Text = style + " · 无风 " + Math.Round(z.Angle) + "° / " + Math.Round(z.Power) + "力";
+
+            var extra = z.Note;
             if (Math.Abs(_height) > 0.2)
             {
-                double dp = DdtTrajectory.PowerDelta(_distance, _height, a.Angle > 0 ? a.Angle : 65, _worldPx);
+                double dp = DdtTrajectory.PowerDelta(_distance, _height, z.Angle > 0 ? z.Angle : 65, _worldPx);
                 extra += NL + "高差 " + _height.ToString("+0.0;-0.0;0.0") + " 距 → 力度 "
-                       + dp.ToString("+0.0;-0.0;0") + "（角度不变，弹道模型）";
+                       + dp.ToString("+0.0;-0.0;0") + "（角度不变）";
             }
-            if (unreachable.Count > 0)
-                extra = "高差 " + _height.ToString("+0.0;-0.0;0.0") + " 距："
-                      + string.Join("/", unreachable.ToArray())
-                      + " 弹道够不到，请改用 高抛 / 半抛 / 小抛\n" + extra;
+            if (!DdtFormula.CanReach(style, _distance, _height, _worldPx))
+                extra = "高差 " + _height.ToString("+0.0;-0.0;0.0") + " 距：该打法弹道够不到，请改用 高抛 / 半抛 / 小抛" + NL + extra;
+            var warn = DdtFormula.Warn(_distance);
+            if (warn.Length > 0) extra += NL + warn;
             _detail.Text = extra;
+        }
+
+        /// <summary>点表格行代打：取该行力度 + 力度帮打的校准，按住空格发射</summary>
+        void TapFire(int idx)
+        {
+            if (_tapFiring) return;
+            if (idx < 0 || idx >= _rows.Count) return;
+            var row = _rows[idx];
+            if (!row.Reachable) { _step.Text = "这一行打不到（弹道够不着），换打法或加力"; return; }
+
+            var gp = GetActivePanel == null ? null : GetActivePanel();
+            if (gp == null) { _step.Text = "没有活动的游戏标签"; return; }
+
+            int power = (int)Math.Round(row.Power);
+            double speed = gp.Speed < 1 ? 1.0 : gp.Speed;
+            int ms = PowerAssistPanel.TotalHoldMs(power, speed, Settings.Current.PowerAssistBiasMs);
+
+            _tapFiring = true;
+            _step.Text = "代打：力度 " + power + "（按住 " + (ms / 1000.0).ToString("0.00") + " 秒）";
+            bool ok = gp.BeginHoldSpace(ms, delegate
+            {
+                _tapFiring = false;
+                _step.Text = "已发射：力度 " + power + "（校准 " + Settings.Current.PowerAssistBiasMs + "ms）";
+            });
+            if (!ok) { _tapFiring = false; _step.Text = "代打失败：标签还没进游戏页"; }
         }
 
         protected override void OnResize(EventArgs e)
         {
             base.OnResize(e);
-            int w = Width;
-            _closeBtn.Location = new Point(w - 38, 7);
+            Relayout();
+        }
+
+        /// <summary>整块内容排版 + 滚动范围。表格行数 / 标签换行会改变高度，必须能重复调用。</summary>
+        void Relayout()
+        {
+            int keep = Math.Max(0, (HeadH + 4) - _body.Top);    // 保持当前滚动位置
+            int w = Math.Max(120, ClientSize.Width - 14);   // 右侧给 6px 滚动条留位
+            int viewH = Math.Max(60, ClientSize.Height - (HeadH + 4));
+            _closeBtn.Location = new Point(Width - 38, 7);
 
             // 小地图显示区在计算器顶部
-            int mapY = HeadH + 4;
-            int mapH = Math.Max(60, Math.Min(150, Height - mapY - 300));   // 给队伍区 + 风力区 + 表格留够空间
+            int mapY = 2;
+            int mapH = Math.Max(90, Math.Min(170, (int)(viewH * 0.38)));
             _map.SetBounds(14, mapY, w - 28, mapH);
 
             // 队伍选择区：我是（红/蓝切换）→ 发射位一行 → 目标红/蓝两行
@@ -639,19 +812,57 @@ namespace DDTDesktop
             _customBtn.SetBounds(w - 14 - 54, y, 52, 20);
             y += 28;
 
-            int windY = y;
-            _wind.SetBounds(14, windY, w - 28, 38);   // 框高 28 + 上下留白
+            _wind.SetBounds(14, y, w - 28, 38);
+            y += 42;
+            _step.SetBounds(14, y, w - 28, 16);
+            y += 18;
+            _dist.SetBounds(14, y, w - 28, 18);
+            y += 20;
+            _advice.SetBounds(14, y, w - 28, 22);
+            y += 24;
+            int tagH = Math.Max(26, _tags.Measure(w - 28));   // 标签按宽度自动换行，高度自适应
+            _tags.SetBounds(14, y, w - 28, tagH);
+            y += tagH + 4;
+            _tapFire.SetBounds(12, y, w - 24, 20);
+            y += 24;
+            _windTable.SetBounds(14, y, w - 28, _windTable.PreferHeight);
+            y += _windTable.PreferHeight + 4;
+            _detail.SetBounds(14, y, w - 28, 96);
+            y += 96;
 
-            int yy = windY + 42;
-            _step.SetBounds(14, yy, w - 28, 16);
-            yy += 18;
-            _dist.SetBounds(14, yy, w - 28, 18);
-            yy += 20;
-            _advice.SetBounds(14, yy, w - 28, 22);
-            yy += 24;
-            _table.SetBounds(14, yy, w - 28, _table.PreferHeight);
-            yy += _table.PreferHeight + 4;
-            _detail.SetBounds(14, yy, w - 28, Math.Max(16, Height - yy - 4));
+            _bodyHeight = y + 18;                                  // 底部留一点内边距
+            int scrollMax = Math.Max(0, _bodyHeight - viewH);
+            if (keep > scrollMax) keep = scrollMax;
+            _body.SetBounds(0, HeadH + 4 - keep, w, _bodyHeight);
+            _scroll.SetBounds(Width - 7, HeadH + 4, 6, viewH);
+            _scroll.Configure(0, _bodyHeight, viewH, keep);
+        }
+
+        /// <summary>把点击后的焦点还给游戏（延迟一点，保证点击本身先被处理）</summary>
+        void ReturnFocusToGame()
+        {
+            var t = new Timer { Interval = 160 };
+            t.Tick += delegate
+            {
+                t.Stop(); t.Dispose();
+                try
+                {
+                    var gp = GetActivePanel == null ? null : GetActivePanel();
+                    if (gp != null) gp.FocusGame();
+                }
+                catch { }
+            };
+            t.Start();
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            base.OnMouseWheel(e);
+            if (_bodyHeight <= ClientSize.Height) return;
+            int delta = -(e.Delta / 120) * 40;
+            int val = Math.Max(0, Math.Min(_bodyHeight - (ClientSize.Height - HeadH - 4), _scroll.Value + delta));
+            _scroll.Configure(0, _bodyHeight, Math.Max(60, ClientSize.Height - HeadH - 4), val);
+            _body.Top = HeadH + 4 - val;
         }
 
         protected override void OnPaint(PaintEventArgs e)

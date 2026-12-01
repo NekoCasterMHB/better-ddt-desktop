@@ -30,7 +30,7 @@ static float ratio(void)
 {
     LONG v = g_ratio ? *g_ratio : 1000;
     if (v < 1000) v = 1000;
-    if (v > 3000) v = 3000;
+    if (v > 5000) v = 5000;
     return (float)v / 1000.0f;
 }
 
@@ -122,8 +122,15 @@ static DWORD WINAPI InitThread(LPVOID param)
     (void)param;
 
     // 共享内存（客户端创建；拿不到就保持 1.0x）
-    HANDLE map = OpenFileMappingA(FILE_MAP_READ | FILE_MAP_WRITE, FALSE, "Local\\DDTSpeed");
-    if (map) g_ratio = (volatile LONG *)MapViewOfFile(map, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, sizeof(LONG));
+    // 按进程独立倍速：优先 Local\DDTSpeed_<pid>（客户端为每个插件进程单独建），找不到退回全局
+    {
+        char mapName[64];
+        DWORD pid = GetCurrentProcessId();
+        wsprintfA(mapName, "Local\\DDTSpeed_%lu", (unsigned long)pid);
+        HANDLE map = OpenFileMappingA(FILE_MAP_READ | FILE_MAP_WRITE, FALSE, mapName);
+        if (!map) map = OpenFileMappingA(FILE_MAP_READ | FILE_MAP_WRITE, FALSE, "Local\\DDTSpeed");
+        if (map) g_ratio = (volatile LONG *)MapViewOfFile(map, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, sizeof(LONG));
+    }
 
     // 原函数地址：从 kernel32 / winmm 直接取
     HMODULE k32 = GetModuleHandleA("kernel32.dll");

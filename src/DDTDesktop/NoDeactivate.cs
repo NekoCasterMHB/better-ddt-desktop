@@ -82,15 +82,14 @@ namespace DDTDesktop
                         if (w == IntPtr.Zero) return (IntPtr)1;                      // 假装仍然激活
                         break;
 
+                    case WM_KILLFOCUS:
+                        // 点右侧工具面板/备忘录时，焦点从 CEF 子窗口转到 WinForms 控件。
+                        // 这条消息会让 Chromium 通知页面 blur → Flash Stage deactivate（压暗/停帧）。
+                        // 吞掉：系统焦点照常转移，面板输入不受影响，页面则一直认为自己有焦点。
+                        return IntPtr.Zero;
+
                 }
-                IntPtr prev = IntPtr.Zero;
-                lock (_prev)
-                {
-                    IntPtr p;
-                    if (_prev.TryGetValue(h, out p)) prev = p;
-                }
-                if (prev == IntPtr.Zero) return IntPtr.Zero;
-                return CallWindowProcW(prev, h, msg, w, l);
+                return CallPrev(h, msg, w, l);
             };
 
             IntPtr old = IntPtr.Size == 8
@@ -101,6 +100,17 @@ namespace DDTDesktop
             lock (_prev) _prev[hWnd] = old;
             _hooked.Add(hWnd);
             _keep.Add(proc);
+        }
+
+        static IntPtr CallPrev(IntPtr h, uint msg, IntPtr w, IntPtr l)
+        {
+            IntPtr prev = IntPtr.Zero;
+            lock (_prev)
+            {
+                IntPtr p;
+                if (_prev.TryGetValue(h, out p)) prev = p;
+            }
+            return prev == IntPtr.Zero ? IntPtr.Zero : CallWindowProcW(prev, h, msg, w, l);
         }
 
         static readonly Dictionary<IntPtr, IntPtr> _prev = new Dictionary<IntPtr, IntPtr>();

@@ -1,4 +1,4 @@
-// Flash(PPAPI) 本地缓存配置
+﻿// Flash(PPAPI) 本地缓存配置
 //
 // PPAPI Flash 启动时从插件数据目录读 mms.cfg（pepflashplayer.dll 里直接引用了这些键名），
 // CEF 下插件数据目录是 <RequestContext CachePath>\Pepper Data\Shockwave Flash，

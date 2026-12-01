@@ -108,7 +108,10 @@ namespace DDTDesktop
     }
 
     // 禁止弹窗：游戏内的引导链接/活动页会 window.open，CEF 默认弹窗路径容易崩，直接取消并记录
-    public class SuppressPopupHandler : ILifeSpanHandler
+    /// <summary>
+    /// 游戏内弹窗（活动/引导页）不再屏蔽，也不在启动器里开新窗口，统一交给系统默认浏览器打开。
+    /// </summary>
+    public class ExternalPopupHandler : ILifeSpanHandler
     {
         public bool OnBeforePopup(IWebBrowser browserControl, IBrowser browser, IFrame frame, string targetUrl,
             string targetFrameName, WindowOpenDisposition targetDisposition, bool userGesture,
@@ -116,14 +119,22 @@ namespace DDTDesktop
             ref bool noJavascriptAccess, out IWebBrowser newBrowser)
         {
             newBrowser = null;
-            if (!Settings.Current.BlockPopups) return false; // 设置关闭：允许默认弹窗行为
+            if (string.IsNullOrWhiteSpace(targetUrl)) return true;   // about:blank 之类，无处可开
             try
             {
-                File.AppendAllText(Paths.Data("popup_blocked.log"),
-                    DateTime.Now.ToString("HH:mm:ss") + " " + targetUrl + Environment.NewLine);
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(targetUrl)
+                {
+                    UseShellExecute = true,   // 交给 Windows 用默认浏览器打开
+                });
+                try
+                {
+                    File.AppendAllText(Paths.Data("popup_blocked.log"),
+                        DateTime.Now.ToString("HH:mm:ss") + " 默认浏览器打开 " + targetUrl + Environment.NewLine);
+                }
+                catch { }
             }
             catch { }
-            return true; // 取消弹窗
+            return true;   // 不在启动器内开新窗口
         }
 
         public void OnAfterCreated(IWebBrowser browserControl, IBrowser browser) { }
@@ -145,6 +156,53 @@ namespace DDTDesktop
         public event EventHandler TabClosed;
         /// <summary>识图检测到「轮到你出手啦!!」（在后台线程触发）</summary>
         public event EventHandler TurnDetected;
+        /// <summary>每次出现「轮到你出手了」都发（不管自动切标签/自动过回合是否开启），力度帮打用来等回合</summary>
+        public event EventHandler TurnSignaled;
+
+        /// <summary>最近一次出手回合信号是否还算“当前回合”（仅作参考；判定以实时标题为准）</summary>
+        public bool IsMyTurnRecently
+        {
+            get { return LastTurnSignalAt != DateTime.MinValue && (DateTime.Now - LastTurnSignalAt).TotalSeconds < 25; }
+        }
+
+        /// <summary>页面标题是否是“轮到你出手了”的滚动动画（滚动中的每一帧都只截取这句话的一段）</summary>
+        public static bool IsTurnTitle(string title)
+        {
+            string t = (title ?? "").Trim();
+            if (t.Length == 0) return false;
+            if (t.IndexOf("轮到你", StringComparison.Ordinal) >= 0) return true;
+            if (t.IndexOf("出手了", StringComparison.Ordinal) >= 0) return true;
+            // 滚动末尾只剩「手了」「了」，用“短标题且以『了』结尾”兜住，避免误伤正常标题
+            return t.Length <= 6 && t.EndsWith("了", StringComparison.Ordinal);
+        }
+
+        volatile bool _titleChecking;
+
+        /// <summary>实时读当前页面标题判断是不是自己的出手回合（异步回调，任意线程）</summary>
+        public void CheckMyTurnNow(Action<bool> cb)
+        {
+            if (cb == null) return;
+            if (_titleChecking) { cb(IsTurnTitle(_lastTitle)); return; }
+            var br = _browser;
+            if (br == null || !br.IsBrowserInitialized) { cb(false); return; }
+            _titleChecking = true;
+            try
+            {
+                br.EvaluateScriptAsync("document.title").ContinueWith(delegate (System.Threading.Tasks.Task<JavascriptResponse> t)
+                {
+                    _titleChecking = false;
+                    string title = _lastTitle;
+                    try
+                    {
+                        var r = t.Result;
+                        if (r != null && r.Success && r.Result != null) title = r.Result.ToString();
+                    }
+                    catch { }
+                    try { cb(IsTurnTitle(title)); } catch { }
+                });
+            }
+            catch { _titleChecking = false; cb(IsTurnTitle(_lastTitle)); }
+        }
         public bool IsFullscreen { get { return _fullscreen; } }
 
         ChromiumWebBrowser _browser;
@@ -154,6 +212,7 @@ namespace DDTDesktop
         Panel _splash;                    // 盖住浏览器启动瞬间的白屏（裸 URL 文本页）
         bool _splashHidden;
         bool _turnLatched;      // 本轮"轮到你出手"动画已触发过；标题复位（出现非回合内容）后重新武装
+        string _lastTitle = "";
         /// <summary>最近一次标题命中信号的时间（供上层算"信号→切标签"的耗时）</summary>
         public DateTime LastTurnSignalAt = DateTime.MinValue;
         DateTime _lastVisionHit = DateTime.MinValue;
@@ -185,12 +244,32 @@ namespace DDTDesktop
         /// <summary>用户手动静音状态（标签内音量按钮控制）</summary>
         public bool ManualMuted;
 
-        /// <summary>自动托管（按 P 过回合）：轮到该账号出手时不切屏，改为向本标签发送 P 键</summary>
-        public bool AutoPass;
+        /// <summary>回合开始时的行为（托管面板每账号下拉）</summary>
+        public enum TurnBehavior { SwitchTab = 0, AutoPass = 1, AutoBury = 2 }
+
+        public TurnBehavior Turn = TurnBehavior.SwitchTab;
+
+        /// <summary>自动P（由 Turn 派生）</summary>
+        public bool AutoPass { get { return Turn == TurnBehavior.AutoPass; } }
+
+        /// <summary>房间自动准备/开始（该账号）</summary>
+        public bool RoomReadyAuto;
+
+        /// <summary>1+2 自埋（由 Turn 派生）</summary>
+        public bool AutoBury { get { return Turn == TurnBehavior.AutoBury; } }
+
+        /// <summary>本标签的独立倍速（1.0~5.0）</summary>
+        public double Speed = 1.0;
+
+        /// <summary>任一账号开了房间托管时为 true：后台标签保持可见并继续渲染，才能截图</summary>
+        public static bool KeepRendering;
 
 
         /// <summary>标签标识（账号名，用于日志）</summary>
         public string AccountTag { get { return _tag; } }
+
+        /// <summary>该标签使用的缓存目录名（acc_xxx / acc_xxx_2），供「清空缓存」判断是否在用</summary>
+        public string CacheDirName { get { return _tag; } }
 
         /// <summary>浏览器是否已经初始化完成（未初始化时截图会失败）</summary>
         public bool IsLoaded
@@ -285,6 +364,242 @@ namespace DDTDesktop
         const uint WM_LBUTTONDOWN = 0x0201, WM_LBUTTONUP = 0x0202, WM_MOUSEMOVE = 0x0200;
 
         /// <summary>
+        static void KeyLParam(uint vk, out int up, out int down)
+        {
+            int sc = (int)(MapVirtualKey(vk, 0) & 0xFF);
+            down = (sc << 16) | 1;
+            up = unchecked((int)(0xC0000000u | ((uint)sc << 16) | 1));
+        }
+
+        [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint mapType);
+
+        void PostKey(IntPtr hwnd, uint vk)
+        {
+            int up, down;
+            KeyLParam(vk, out up, out down);
+            PostMessage(hwnd, WM_KEYDOWN, (IntPtr)vk, (IntPtr)down);
+            System.Threading.Thread.Sleep(30);
+            PostMessage(hwnd, WM_KEYUP, (IntPtr)vk, (IntPtr)up);
+        }
+
+        /// <summary>
+        /// 1+2 自埋序列：方向键（左/右交替）+ 1 + 2 + 按住空格 100ms 再松开。
+        /// </summary>
+        public string SendBurySequence(bool left)        {
+            try
+            {
+                if (_browser == null || !_browser.IsHandleCreated || _browser.Handle == IntPtr.Zero) return "no-hwnd";
+                var hwnd = FindRenderWidget(_browser.Handle);
+                if (hwnd == IntPtr.Zero) return "no-hwnd";
+                if (_browser != null)
+                {
+                    var ib = _browser.GetBrowser();
+                    if (ib != null && ib.GetHost() != null) { try { ib.GetHost().SetFocus(true); } catch { } }
+                }
+
+                PostKey(hwnd, left ? 0x25u : 0x27u);   // VK_LEFT / VK_RIGHT
+                PostKey(hwnd, 0x31u);                  // '1'
+                PostKey(hwnd, 0x32u);                  // '2'
+
+                int up, down;
+                KeyLParam(0x20u, out up, out down);    // 空格
+                PostMessage(hwnd, WM_KEYDOWN, (IntPtr)0x20, (IntPtr)down);
+                System.Threading.Thread.Sleep(10);
+                PostMessage(hwnd, WM_KEYUP, (IntPtr)0x20, (IntPtr)up);
+                return "ok(" + (left ? "左" : "右") + ")";
+            }
+            catch (Exception ex) { return "EX:" + ex.Message; }
+        }
+
+        /// <summary>
+        /// 力度帮打：按住空格 holdMs 毫秒再松开（时长由调用方按 24帧/秒、倍速换算好）。
+        /// 异步执行，不阻塞 UI；返回 false 表示找不到可用的渲染窗口。
+        /// </summary>
+        public bool BeginHoldSpace(int holdMs, Action done)
+        {
+            try
+            {
+                if (_browser == null || !_browser.IsHandleCreated || _browser.Handle == IntPtr.Zero) return false;
+                IntPtr hwnd = _lastRenderHwnd;
+                if (hwnd == IntPtr.Zero || !IsWindow(hwnd)) hwnd = FindRenderWidget(_browser.Handle);
+                if (hwnd == IntPtr.Zero) return false;
+
+                var ib = _browser.GetBrowser();
+                var host = ib == null ? null : ib.GetHost();
+                if (host != null) { try { host.SetFocus(true); } catch { } }
+
+                int up, down;
+                KeyLParam(0x20u, out up, out down);
+                PostMessage(hwnd, WM_KEYDOWN, (IntPtr)0x20, (IntPtr)down);
+
+                var t = new Timer { Interval = Math.Max(60, holdMs) };
+                t.Tick += delegate
+                {
+                    t.Stop(); t.Dispose();
+                    try
+                    {
+                        IntPtr h = IsWindow(hwnd) ? hwnd : FindRenderWidget(_browser == null ? IntPtr.Zero : _browser.Handle);
+                        if (h != IntPtr.Zero) PostMessage(h, WM_KEYUP, (IntPtr)0x20, (IntPtr)up);
+                    }
+                    catch { }
+                    if (done != null) { try { done(); } catch { } }
+                };
+                t.Start();
+                return true;
+            }
+            catch { return false; }
+        }
+
+        /// <summary>在页面里点一下（画面坐标 = 截图坐标，未缩放的 canvas 游戏成立）</summary>
+        IntPtr _lastRenderHwnd;   // 最近一次取样用的渲染窗口，点击必须复用同一个
+
+        public bool ClickAt(Point p)
+        {
+            try
+            {
+                // 必须用取样时那个窗口，否则可能点到别的标签（Handle=0 时枚举会扫到全桌面）
+                var hwnd = _lastRenderHwnd;
+                if (hwnd == IntPtr.Zero || !IsWindow(hwnd)) return false;
+                IntPtr lp = (IntPtr)((p.Y << 16) | (p.X & 0xFFFF));
+                PostMessage(hwnd, WM_MOUSEMOVE, IntPtr.Zero, lp);
+                System.Threading.Thread.Sleep(20);
+                PostMessage(hwnd, WM_LBUTTONDOWN, (IntPtr)1, lp);
+                System.Threading.Thread.Sleep(40);
+                PostMessage(hwnd, WM_LBUTTONUP, IntPtr.Zero, lp);
+                return true;
+            }
+            catch { return false; }
+        }
+
+        [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr hwnd, IntPtr hdc, uint flags);
+        [DllImport("user32.dll")] static extern bool IsWindow(IntPtr hwnd);
+        [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr hWnd, out RECT rect);
+        [StructLayout(LayoutKind.Sequential)]
+        struct RECT { public int Left, Top, Right, Bottom; }
+
+        /// <summary>
+        /// 房间按钮取点判状态：直接用 GDI 把该标签窗口画到内存位图取 3×3 平均色，
+        /// 不走 DevTools、不编 PNG（1 秒一次也几乎不耗）。
+        /// </summary>
+        public RoomAuto.State ProbeRoom(out Point click) { string d; return ProbeRoom(out click, out d); }
+
+        /// <summary>带诊断：返回取到的颜色/坐标，排查用</summary>
+        public RoomAuto.State ProbeRoom(out Point click, out string diag)
+        {
+            click = Point.Empty;
+            diag = "";
+            int bw = _browser == null ? 0 : _browser.Width;
+            int bh = _browser == null ? 0 : _browser.Height;
+            Point[] pts; Point cPt;
+            if (!RoomAuto.Region(bw, out pts, out cPt)) { diag = "宽度不匹配 W=" + bw; return RoomAuto.State.None; }
+
+            Color[] cols = null; string how = "";
+
+            // ① 优先走 DevTools 截图：它按标签各自渲染，能区分后台标签
+            //   （PrintWindow 对被盖住的窗口会取到前台窗口的画面，实测两个号颜色完全一样）
+            byte[] png = CapturePngForAnalysis(1500);
+            if (png != null)
+            {
+                try
+                {
+                    using (var ms = new System.IO.MemoryStream(png))
+                    using (var bmp = new Bitmap(ms))
+                    {
+                        if (bw < 900) bw = bmp.Width;
+                        int bw2 = bmp.Width, bh2 = bmp.Height;
+                        cols = new Color[pts.Length];
+                        bool ok = true;
+                        for (int i = 0; i < pts.Length; i++)
+                        {
+                            if (pts[i].X + 1 >= bw2 || pts[i].Y + 1 >= bh2) { ok = false; break; }
+                            int r = 0, g = 0, b = 0, n = 0;
+                            for (int dy = -1; dy <= 1; dy++)
+                                for (int dx = -1; dx <= 1; dx++)
+                                {
+                                    Color c = bmp.GetPixel(pts[i].X + dx, pts[i].Y + dy);
+                                    r += c.R; g += c.G; b += c.B; n++;
+                                }
+                            cols[i] = Color.FromArgb(r / n, g / n, b / n);
+                        }
+                        int sum = 0;
+                        if (ok) foreach (var c in cols) sum += c.R + c.G + c.B;
+                        if (!ok || sum <= 6 * pts.Length) cols = null;   // 黑帧 = 该标签没出帧
+                        else how = "devtools " + bw2 + "x" + bh2;
+                    }
+                }
+                catch { cols = null; }
+            }
+
+            // ② 兜底：PrintWindow（可能拿到前台标签的画面，只在前一步失败时用）
+            int cw = 0, ch = 0; string note = "";
+            if (cols == null)
+            {
+                if (!SampleWindowPoints(pts, out cols, out cw, out ch, out note))
+                {
+                    diag = "取色失败 devtools=空 printwindow=" + note + " ctrl=" + bw + "x" + bh;
+                    return RoomAuto.State.None;
+                }
+                how = "printwindow " + cw + "x" + ch;
+            }
+
+            bw = _browser == null ? bw : Math.Max(bw, _browser.Width);
+            var st = RoomAuto.Classify(cols, bw >= 1500 ? 1600 : 1000, out click);
+            var sb = new System.Text.StringBuilder();
+            sb.Append(how + " pts=");
+            for (int i = 0; i < cols.Length; i++)
+                sb.Append(string.Format("#{0:x2}{1:x2}{2:x2} ", cols[i].R, cols[i].G, cols[i].B));
+            sb.Append("→ " + st);
+            diag = sb.ToString();
+            return st;
+        }
+
+        /// <summary>把本标签窗口画到内存位图，取多个点的 3×3 平均色</summary>
+        bool SampleWindowPoints(Point[] pt, out Color[] colors, out int cw, out int ch, out string note)
+        {
+            colors = null; cw = 0; ch = 0; note = "";
+            if (_browser == null || !_browser.IsHandleCreated || _browser.Handle == IntPtr.Zero)
+            { note = "浏览器控件尚未创建"; return false; }
+            var hwnd = FindRenderWidget(_browser.Handle);
+            if (hwnd == IntPtr.Zero) { note = "找不到渲染窗口"; return false; }
+            _lastRenderHwnd = hwnd;
+            RECT rc;
+            if (!GetClientRect(hwnd, out rc)) { note = "GetClientRect失败"; return false; }
+            int w = rc.Right, h = rc.Bottom;
+            cw = w; ch = h;
+            foreach (var p in pt)
+                if (w < p.X + 2 || h < p.Y + 2) { note = "客户区比坐标小"; return false; }
+
+            lock (_capLock)
+            {
+                using (var bmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+                {
+                    using (var g = Graphics.FromImage(bmp))
+                    {
+                        IntPtr hdc = g.GetHdc();
+                        bool ok = PrintWindow(hwnd, hdc, 2);   // PW_RENDERFULLCONTENT
+                        g.ReleaseHdc(hdc);
+                        if (!ok) { note = "PrintWindow失败"; return false; }
+                    }
+                    colors = new Color[pt.Length];
+                    for (int i = 0; i < pt.Length; i++)
+                    {
+                        int r = 0, gg = 0, b = 0, n = 0;
+                        for (int dy = -1; dy <= 1; dy++)
+                            for (int dx = -1; dx <= 1; dx++)
+                            {
+                                Color px = bmp.GetPixel(pt[i].X + dx, pt[i].Y + dy);
+                                r += px.R; gg += px.G; b += px.B; n++;
+                            }
+                        colors[i] = Color.FromArgb(r / n, gg / n, b / n);
+                    }
+                    int sum = 0;
+                    foreach (var c in colors) sum += c.R + c.G + c.B;
+                    if (sum <= 6 * pt.Length) { note = "PrintWindow全黑"; return false; }
+                    return true;
+                }
+            }
+        }
+
         /// <summary>切换手动静音，返回切换后的状态</summary>
         public bool ToggleManualMute()
         {
@@ -309,9 +624,15 @@ namespace DDTDesktop
         {
             // KeepActiveBrowser：吞掉去激活消息，避免 Flash 因失焦变暗/暂停
             _browser = new KeepActiveBrowser(url, _requestContext) { Dock = DockStyle.Fill };
-            _browser.LifeSpanHandler = new SuppressPopupHandler();
+            _browser.LifeSpanHandler = new ExternalPopupHandler();
             _browser.RequestHandler = new ProbeRequestHandler(_tag);
             _browser.JsDialogHandler = new AutoConfirmJsDialogHandler();
+            // 浏览器一初始化就补挂一次（FrameLoadEnd 之前也可能已有内部窗口）
+            _browser.IsBrowserInitializedChanged += delegate
+            {
+                if (!_browser.IsBrowserInitialized) return;
+                try { NoDeactivate.Hook(Handle); } catch { }
+            };
             // 页面标题监控（浏览器标签上显示的那个 document.title）：记录变化，用来核对
             // "轮到我出手" 时标题是否会变。每个标签单独一个文件：Data/title_<tag>.log
             _browser.TitleChanged += delegate (object s2, TitleChangedEventArgs e)
@@ -321,16 +642,14 @@ namespace DDTDesktop
                     string dir = Paths.DataDir;
                     Directory.CreateDirectory(dir);
                     string title = e.Title ?? "";
+                    _lastTitle = title;
                     File.AppendAllText(Path.Combine(dir, "title_" + _tag + ".log"),
                         DateTime.Now.ToString("HH:mm:ss.fff") + " | " + title + " | " + (_browser.Address ?? "") + Environment.NewLine);
 
                     // 回合判定：游戏会把 document.title 改成「轮到你出手了」，随后逐字滚动。
                     // 动画任意一帧都算命中（后台标签同样收得到，且不依赖截图）。
                     string t = title.Trim();
-                    bool turnTitle = t.IndexOf("轮到你", StringComparison.Ordinal) >= 0
-                                  || t.IndexOf("出手了", StringComparison.Ordinal) >= 0
-                                  || t.IndexOf("手了", StringComparison.Ordinal) >= 0
-                                  || t == "了";
+                    bool turnTitle = IsTurnTitle(title);
 
                     if (!turnTitle)
                     {
@@ -348,13 +667,15 @@ namespace DDTDesktop
                         return;
                     }
 
-                    // 全局「自动切标签」关了也要给自动过回合留信号：该账号开着 AutoPass 时同样触发
-                    if ((!Settings.Current.AutoSwitchOnTurn && !AutoPass) || _turnLatched) return;
+                    if (_turnLatched) return;
                     _turnLatched = true;          // 置位：一次出手只切一次，直到标题复位
                     LastTurnSignalAt = DateTime.Now;
                     File.AppendAllText(Path.Combine(dir, "turn_title.log"),
                         DateTime.Now.ToString("HH:mm:ss.fff") + " " + _tag + " " + t + Environment.NewLine);
-                    if (TurnDetected != null) TurnDetected(this, EventArgs.Empty);
+                    if (TurnSignaled != null) TurnSignaled(this, EventArgs.Empty);
+                    // 全局「自动切标签」关了也要给自动过回合留信号：该账号开着 AutoPass 时同样触发
+                    if ((Settings.Current.AutoSwitchOnTurn || AutoPass) && TurnDetected != null)
+                        TurnDetected(this, EventArgs.Empty);
                 }
                 catch { }
             };
@@ -363,6 +684,8 @@ namespace DDTDesktop
             {
                 try
                 {
+                    // 变速：告诉引擎"这个标签开始加载游戏页了"，之后新出的插件进程归它
+                    SpeedEngine.TabStarted(this);
                     // 挂上"不去激活"钩子（CEF 内部窗口在导航后才创建，这里每次加载都补挂一次）
                     int n = NoDeactivate.Hook(Handle);
                     File.AppendAllText(Paths.Data("nodeactivate.log"),
@@ -480,17 +803,25 @@ namespace DDTDesktop
         /// 供屏距识别用：截当前标签画面（PNG）。**必须在后台线程调用**，
         /// DevTools 的响应要靠 UI 线程消息循环派发，在 UI 线程同步等待会死锁。
         /// </summary>
-        public byte[] CapturePngForAnalysis()
+        readonly object _capLock = new object();
+
+        public byte[] CapturePngForAnalysis() { return CapturePngForAnalysis(8000); }
+
+        /// <summary>截图（DevTools）。timeoutMs 超时返回 null；同一标签串行，避免并发抢 DevTools。</summary>
+        public byte[] CapturePngForAnalysis(int timeoutMs)
         {
             try
             {
+                lock (_capLock)
+                {
                 var dt = _dt ?? _browser.GetDevToolsClient();
                 if (dt == null) return null;
                 _dt = dt;
                 var task = dt.Page.CaptureScreenshotAsync("png", null, null, true);
-                if (!task.Wait(8000)) return null;
+                if (!task.Wait(timeoutMs)) return null;
                 var resp = task.Result;
                 return resp == null ? null : resp.Data;
+                }
             }
             catch { return null; }
         }
@@ -517,10 +848,30 @@ namespace DDTDesktop
         {
             try
             {
-                if (_browser != null) _browser.Focus();
+                // 已经持有焦点时不要再 Focus()：会把焦点从渲染子窗口弹回控件再弹回去，
+                // 每次弹动都可能触发 Chromium 关 IME（屏距每 3 秒调一次，表现像"输入法被反复重置"）
+                if (_browser != null && !_browser.ContainsFocus) _browser.Focus();
                 var ib = _browser == null ? null : _browser.GetBrowser();
                 var host = ib == null ? null : ib.GetHost();
                 if (host != null) host.SetFocus(true);
+                NoDeactivate.Hook(Handle);   // 顺带补挂（新开的子窗口可能还没挂上）
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// 清掉页面里残留的 DOM 焦点（通常是隐藏的 input）。
+        /// 自动切回合把窗口拉到前台时会重新激活浏览器，Chromium 会把焦点还给上次聚焦的元素；
+        /// 如果那是个隐藏输入框，按空格开火就会被输入法吃掉/弹出候选窗。
+        /// 只清焦点，不碰输入法本身（游戏内聊天框仍然正常）。
+        /// </summary>
+        public void ClearDomFocus()
+        {
+            try
+            {
+                var br = _browser;
+                if (br == null || !br.IsBrowserInitialized) return;
+                br.EvaluateScriptAsync("(function(){try{var a=document.activeElement;if(a&&a!==document.body&&a.blur)a.blur();}catch(e){}})()");
             }
             catch { }
         }
@@ -528,18 +879,21 @@ namespace DDTDesktop
         public void SetActive(bool active)
         {
             _active = active;
+            // 房间自动准备/开始 开启时，后台标签也要继续渲染（否则截不到图）：
+            // 不再 Hide 掉，而是保持可见并被前台标签盖住。
+            bool keep = KeepRendering;
             try
             {
                 if (_browser != null)
                 {
-                    _browser.Visible = active;
+                    _browser.Visible = active || keep;
                     var ib = _browser.GetBrowser();
                     if (ib != null)
                     {
                         var host = ib.GetHost();
                         if (host != null)
                         {
-                            host.WasHidden(!active);
+                            host.WasHidden(!(active || keep));
                             if (active) host.SetFocus(true);
                         }
                     }
@@ -547,6 +901,7 @@ namespace DDTDesktop
             }
             catch { }
             if (active) { Show(); BringToFront(); }
+            else if (keep) { Show(); SendToBack(); }
             else Hide();
         }
 

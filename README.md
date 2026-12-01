@@ -56,8 +56,9 @@
 | 交互 | 刷新 / 关闭标签 / 关窗口都走自定义确认框（拦截了游戏原生 `onbeforeunload` 弹窗） |
 | 启动 | 标签打开时用深色遮罩盖住中间的裸 URL 文本页，等游戏页真正加载完才揭开 |
 | 设置 | 基础 / 战斗 / 快捷键 / 关于四类；所有变更即时保存生效 |
-| 工具箱 | 标题栏左侧的工具箱按钮：**自动过回合**（按账号开关，轮到时自动按 P 不切屏）、**备忘录**（右侧窄栏）；更多工具按需解锁 |
-| 备忘录 | 挂在窗口右侧外侧的窄栏，窗口游戏区宽度不变；默认只读，点「编辑」才可写，内容自动保存；与自动过回合同开时上下等分高度 |
+| 工具箱 | 标题栏工具箱：**多开助手**（每账号 自动准备/开始、回合动作、倍速）、**屏距计算**（风力/高差/打法表、点击行代打）、**力度帮打**（按客户端蓄力速度自动按住空格）、**备忘录**；右侧工具有 tab，关闭 × 在 tab 上 |
+| 打法公式 | 按《弹经》实测量表计算 20/30/40/50/55/60/65/70/75 度与高抛/半抛/小抛/4倍抛/反高抛；高差走源码结构弹道模型（`tools/sim` 里有可视化模拟器与校验程序） |
+| 备忘录 | 挂在窗口右侧外侧的窄栏，窗口游戏区宽度不变；默认只读，点「编辑」才可写，内容自动保存；与其它工具同开时用 tab 切换 |
 | 调试 | 页面标题全量日志、回合切换日志、热键注册日志（都在 `Data/`） |
 
 ![标签栏](docs/screenshots/tabs.png)
@@ -71,14 +72,12 @@
 **单文件版（推荐）**
 
 1. 下载 `BetterDDTDesktop.exe`，放到任意可写目录，双击即可；
-2. 首次启动会把 CEF 运行库释放到 `%LOCALAPPDATA%\BetterDDTDesktop
-untime\`，之后启动约 1 秒；
+2. 首次启动会把 CEF 运行库释放到 `%LOCALAPPDATA%\BetterDDTDesktop\runtime\current\`（升级版本会原地覆盖），之后启动约 1 秒；
 3. 账号、设置、备忘录存在 `%APPDATA%\BetterDDTDesktop\Data\`，缓存存在 `%LOCALAPPDATA%\BetterDDTDesktop\cefcache\`；
 4. 想彻底卸载：删掉这一个 exe + 上述两个目录即可，不写注册表。
 
-单文件版默认**不内嵌 Flash**（Adobe 版权不可再分发）：把 `pepflashplayer.dll` 放到
-`%LOCALAPPDATA%\BetterDDTDesktop
-untime\<版本>lash\`。自己构建时可加 `-EmbedFlash`（见下方构建章节）把它一起打进去，才是真正的点开即用。
+单文件版**公开发布时不含 Flash**（Adobe 版权不可再分发）；自用构建默认会内嵌。手动放 Flash 的话，把 `pepflashplayer.dll` 放到
+`%LOCALAPPDATA%\BetterDDTDesktop\runtime\current\flash\`，才是真正的点开即用。
 
 **便携包版**
 
@@ -122,14 +121,13 @@ powershell -ExecutionPolicy Bypass -File tools\package-portable.ps1
 ### 单文件构建
 
 ```powershell
-# 产物: dist
-elease\BetterDDTDesktop.exe（约 85 MB，内嵌 CEF/CefSharp 运行库）
-powershell -ExecutionPolicy Bypass -File toolsuild-single-exe.ps1 -EmbedFlash
+# 产物: dist\release\BetterDDTDesktop.exe（约 85 MB，内嵌 CEF/CefSharp 运行库）
+powershell -ExecutionPolicy Bypass -File tools\build-single-exe.ps1
 ```
 
-- `-EmbedFlash` 会把 `libslash\pepflashplayer.dll` 一起内嵌（仅限自用，公开发布请去掉该参数，Adobe Flash 不可再分发）；
-- `-NoFlash` 或不带参数时只内嵌 CEF 运行库；
-- 运行库按 `版本号-zip长度` 做目录 key，升级版本后首次启动会重新释放一次，旧目录可手动删。
+- 默认会把 `libs\flash\pepflashplayer.dll` 一起内嵌（仅限自用；公开发布请加 `-NoFlash`，Adobe Flash 不可再分发）；
+- 加 `-NoFlash` 时只内嵌 CEF 运行库，Flash 需自行放到 `runtime\current\flash\`；
+- 运行库固定释放到 `%LOCALAPPDATA%\BetterDDTDesktop\runtime\current`，版本升级时原地覆盖，不再残留旧版本目录。
 
 ### 自动发布（GitHub Actions）
 

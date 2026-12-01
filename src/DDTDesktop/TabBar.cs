@@ -31,7 +31,8 @@ namespace DDTDesktop
 
         // 窗口控制按钮（合并进标题栏：右侧依次 最小化 / 尺寸切换 / 关闭）
         readonly IconButton _updBtn = new IconButton();     // 有新版本时显示「新」徽标
-        readonly IconButton _speedBtn = new IconButton();   // 加速（弹出倍速滑块）
+        readonly IconButton _speedBtn = new IconButton();   // 已隐藏：变速改为按标签页独立
+        readonly AssistButton _assistBtn = new AssistButton();  // 多开助手（托管面板），高亮+图标
         readonly IconButton _toolBtn = new IconButton();    // 工具箱（备忘录等）
         readonly IconButton _setBtn = new IconButton();
         readonly IconButton _minBtn = new IconButton();
@@ -49,7 +50,9 @@ namespace DDTDesktop
         /// <summary>工具箱 → 备忘录 / 屏距计算 / 自动过回合</summary>
         public event EventHandler MemoRequested;
         public event EventHandler CalcRequested;
-        public event EventHandler PassRequested;
+        public event EventHandler PowerRequested;
+        public event EventHandler PassRequested;   // 保留：多开助手按钮走这里
+        public event EventHandler AssistRequested; // 顶部「多开助手」按钮
         public event EventHandler SettingsRequested;
         public event EventHandler MinimizeRequested;
         public event EventHandler SizeToggleRequested;
@@ -89,7 +92,7 @@ namespace DDTDesktop
                 }
             };
 
-            foreach (var b in new[] { _updBtn, _speedBtn, _toolBtn, _setBtn, _minBtn, _sizeBtn, _closeBtn })
+            foreach (var b in new[] { _updBtn, _speedBtn, _assistBtn, _toolBtn, _setBtn, _minBtn, _sizeBtn, _closeBtn })
             {
                 b.FlatStyle = FlatStyle.Flat;
                 b.FlatAppearance.BorderSize = 0;
@@ -107,9 +110,13 @@ namespace DDTDesktop
             _sizeBtn.Text = "\uE922";  // ChromeMaximize
             _closeBtn.Text = "\uE8BB"; // ChromeClose
 
-            _speedBtn.Font = new Font("Segoe UI", 8.5F);
-            _speedBtn.Text = "1.0x";
-            _speedBtn.Click += delegate { ShowSpeedMenu(); };
+            _speedBtn.Visible = false;                    // 全局倍速已废弃
+            _assistBtn.Font = new Font("Microsoft YaHei UI", 8.5F, FontStyle.Bold);
+            _assistBtn.Size = new Size(86, 28);
+            _assistBtn.BackColor = Theme.Accent;
+            _assistBtn.ForeColor = Color.White;
+            _assistBtn.FlatAppearance.MouseOverBackColor = Theme.AccentHover;
+            _assistBtn.Click += delegate { if (AssistRequested != null) AssistRequested(this, EventArgs.Empty); };
             _toolBtn.Text = "";  // Briefcase（箱子）：工具箱
             _toolBtn.Click += delegate { ShowToolboxMenu(); };
             _setBtn.Click += delegate { if (SettingsRequested != null) SettingsRequested(this, EventArgs.Empty); };
@@ -132,10 +139,9 @@ namespace DDTDesktop
             _sizeBtn.Location = new Point(right - 74, 6);
             _minBtn.Location = new Point(right - 112, 6);
             _setBtn.Location = new Point(right - 150, 6); // 设置按钮在最小化左侧
-            _toolBtn.Location = new Point(right - 188, 6);  // 工具箱在设置左侧
-            _speedBtn.Size = new Size(46, 28);
-            _speedBtn.Location = new Point(right - 242, 6); // 加速在工具箱左侧
-            _updBtn.Location = new Point(right - 280, 6);   // 更新徽标在加速左侧
+            _toolBtn.Location = new Point(right - 188, 6);    // 工具箱在设置左侧
+            _assistBtn.Location = new Point(right - 286, 6);  // 多开助手（图标+文字）在工具箱左侧
+            _updBtn.Location = new Point(right - 300, 6);     // 更新徽标在多开助手左侧
         }
 
         double _speed = 1.0;
@@ -166,10 +172,6 @@ namespace DDTDesktop
         {
             var menu = new ContextMenuStrip { ShowImageMargin = false, BackColor = Theme.Panel };
 
-            var pass = new ToolStripMenuItem("自动托管") { ForeColor = Theme.TextMain };
-            pass.Click += delegate { if (PassRequested != null) PassRequested(this, EventArgs.Empty); };
-            menu.Items.Add(pass);
-
             // 屏距计算默认隐藏：需在设置→关于里连点项目名 10 次后勾选启用
             if (Settings.Current.CalcEnabled)
             {
@@ -177,6 +179,10 @@ namespace DDTDesktop
                 calc.Click += delegate { if (CalcRequested != null) CalcRequested(this, EventArgs.Empty); };
                 menu.Items.Add(calc);
             }
+
+            var power = new ToolStripMenuItem("力度帮打") { ForeColor = Theme.TextMain };
+            power.Click += delegate { if (PowerRequested != null) PowerRequested(this, EventArgs.Empty); };
+            menu.Items.Add(power);
 
             var memo = new ToolStripMenuItem("备忘录") { ForeColor = Theme.TextMain };
             memo.Click += delegate { if (MemoRequested != null) MemoRequested(this, EventArgs.Empty); };
@@ -635,7 +641,7 @@ namespace DDTDesktop
             EnsureOffsets();
             bool animating = Animating;
 
-            DrawTab(g, 0, HomeW, "工作台", _selected == HomeIndex, _hotIndex == HomeIndex, false, -1);
+            DrawTab(g, 0, HomeW, "账号库", _selected == HomeIndex, _hotIndex == HomeIndex, false, -1);
 
             // 普通标签：按动画位移绘制（拖动时其它标签平滑让位/补位）
             for (int i = 0; i < _titles.Count; i++)
@@ -691,7 +697,7 @@ namespace DDTDesktop
                 using (var b = new SolidBrush(tc))
                     g.DrawString("\uE80F", new Font("Segoe MDL2 Assets", 10F), b, x + 14, 11);
                 using (var b = new SolidBrush(tc))
-                    g.DrawString("工作台", new Font("Segoe UI", 10F, selected ? FontStyle.Bold : FontStyle.Regular), b, x + 38, 9);
+                    g.DrawString("账号库", new Font("Segoe UI", 10F, selected ? FontStyle.Bold : FontStyle.Regular), b, x + 38, 9);
                 return;
             }
 

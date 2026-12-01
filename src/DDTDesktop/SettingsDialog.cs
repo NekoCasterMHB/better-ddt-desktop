@@ -143,7 +143,7 @@ namespace DDTDesktop
             page.Controls.Add(winTip);
             y += 28;
 
-            Title(page, "账号工作台", ref y);
+            Title(page, "账号列表", ref y);
 
             RowLabel(page, "账号排序", y);
             var sort = new ComboBox
@@ -245,10 +245,6 @@ namespace DDTDesktop
             int y = 16;
             Title(page, "游戏内行为", ref y);
 
-            Check(page, "屏蔽游戏内弹窗", y, _s.BlockPopups, delegate (bool v) { _s.BlockPopups = v; Persist(); });
-            y += 34;
-            Check(page, "回合开始时自动切到对应账号标签", y, _s.AutoSwitchOnTurn,
-                delegate (bool v) { _s.AutoSwitchOnTurn = v; Persist(); });
             y += 34;
             Check(page, "回合切换时把客户端置顶", y, _s.BringToFrontOnTurn,
                 delegate (bool v) { _s.BringToFrontOnTurn = v; Persist(); });

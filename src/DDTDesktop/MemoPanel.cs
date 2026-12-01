@@ -98,7 +98,7 @@ namespace DDTDesktop
             _closeBtn.FlatStyle = FlatStyle.Flat;
             _closeBtn.FlatAppearance.BorderSize = 0;
             _closeBtn.Click += delegate { if (CloseRequested != null) CloseRequested(this, EventArgs.Empty); };
-            Controls.Add(_closeBtn);
+            // 关闭按钮已移到右侧选项卡 tab 上（×），面板内不再显示 _closeBtn.Visible = false;
 
             _box.Multiline = true;
             _box.BorderStyle = BorderStyle.None;

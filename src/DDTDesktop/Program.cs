@@ -15,6 +15,7 @@ namespace DDTDesktop
         public string User;
         public string GameUrl;
         public string Note;      // 账号备注：有备注时标签页用备注当标题
+        public string Platform;  // 渠道：用于按账号定位缓存目录
     }
 
     public class GameTab
@@ -22,6 +23,11 @@ namespace DDTDesktop
         public string User;
         public string Note;   // 备注（有备注时标签名用备注）
         public GamePanel Panel;
+        // 房间自动准备/开始的去抖状态
+        public RoomAuto.State RoomLastState;
+        public DateTime RoomLastClick = DateTime.MinValue;
+        public DateTime RoomLastNoneLog = DateTime.MinValue;
+        public bool BuryLeft = true;      // 自埋方向交替：true=下一次按左
     }
 
     public class MainForm : Form
@@ -45,20 +51,23 @@ namespace DDTDesktop
         readonly LoginPanel _workspace;
         readonly Panel _content;
         readonly List<GameTab> _tabs = new List<GameTab>();
-        int _nextCacheIndex = 1;
+        readonly HashSet<string> _roomAutoApplied = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         bool _fullscreen;
         Rectangle _restoreBounds;
         Timer _speedTimer;
+        Timer _roomTimer;
         MemoPanel _memo;
         CalcPanel _calc;
         AutoPassPanel _pass;
+        PowerAssistPanel _powerPanel;
         RightTabs _rightTabs;
         Panel _right;
         // 工具"打开"状态与当前显示的工具是两回事：多个工具同开时用选项卡切换显示
-        bool _memoOpen, _calcOpen, _passOpen;
-        int _rightSel = -1;           // 0=过回合 1=屏距 2=备忘录（-1 无）
+        bool _memoOpen, _calcOpen, _passOpen, _powerOpen;
+        int _rightSel = -1;           // 0=托管 1=屏距 2=备忘录 3=力度帮打（-1 无）
         const int RightWidth = 280;   // 右侧工具列宽度：窗口向右扩展这么多，游戏区宽度不变
         const int RightTabsH = 32;    // 右侧选项卡条高度（只有一个工具时不显示）
+        readonly List<int> _rightIds = new List<int>();   // 选项卡 index → 工具 id
 
         public MainForm()
         {
@@ -76,7 +85,6 @@ namespace DDTDesktop
             _tabBar = new TabBar { Dock = DockStyle.Top };
             _tabBar.SizeToggleRequested += delegate (object s, EventArgs a) { SetWindowMode(!_fullscreen); };
             _tabBar.SettingsRequested += delegate (object s, EventArgs a) { OpenSettings(); };
-            _tabBar.SpeedChanged += delegate (double v) { ApplySpeed(v); };
             _tabBar.MemoRequested += delegate { OpenTool(2); };
             _tabBar.CalcRequested += delegate
             {
@@ -84,6 +92,8 @@ namespace DDTDesktop
                 OpenTool(1);
             };
             _tabBar.PassRequested += delegate { OpenTool(0); };
+            _tabBar.PowerRequested += delegate { OpenTool(3); };
+            _tabBar.AssistRequested += delegate { OpenTool(0); };
             _tabBar.MinimizeRequested += delegate (object s, EventArgs a) { WindowState = FormWindowState.Minimized; };
             _tabBar.CloseRequested += delegate (object s, EventArgs a) { Close(); };
             _workspace = new LoginPanel { Dock = DockStyle.Fill };
@@ -91,8 +101,9 @@ namespace DDTDesktop
 
             _workspace.LoginSuccess += delegate (object s, LoginSuccessArgs a)
             {
-                OpenGameTab(a.User, a.GameUrl, a.Note);
+                OpenGameTab(a.User, a.GameUrl, a.Note, a.Platform);
             };
+            _workspace.ClearCacheRequested += delegate (Account a) { ClearAccountCache(a); };
             _workspace.OnlineProvider = delegate
             {
                 var list = new List<string>();
@@ -144,6 +155,13 @@ namespace DDTDesktop
             _calc.CloseRequested += delegate { SetCalcVisible(false); };
 
             _pass = new AutoPassPanel();
+            _pass.RoomAutoToggled += delegate { RefreshRoomKeep(); };
+            _pass.AutoOpenOn = Settings.Current.AssistAutoOpen;
+            _pass.AutoOpenChanged += delegate
+            {
+                Settings.Current.AssistAutoOpen = _pass.AutoOpenOn;
+                Settings.Current.Save();
+            };
             _pass.Provider = delegate
             {
                 var list = new List<PassEntry>();
@@ -161,18 +179,28 @@ namespace DDTDesktop
             };
             _pass.CloseRequested += delegate { SetPassVisible(false); };
 
+            _powerPanel = new PowerAssistPanel();
+            _powerPanel.GetActivePanel = delegate { return ActiveGamePanel; };
+            _powerPanel.CloseRequested += delegate { SetPowerVisible(false); };
+
             _right = new Panel { Dock = DockStyle.Right, Width = RightWidth, BackColor = Theme.Panel, Visible = false };
             _rightTabs = new RightTabs { Visible = false };
+            _rightTabs.CloseRequested += delegate (int i)
+            {
+                if (i < 0 || i >= _rightIds.Count) return;
+                CloseTool(_rightIds[i]);
+            };
             _rightTabs.SelectedChanged += delegate (int i)
             {
-                _rightSel = i;
+                _rightSel = (i >= 0 && i < _rightIds.Count) ? _rightIds[i] : -1;
                 ApplyRightLayout();
-                if (i == 0 && _passOpen) _pass.RefreshTabs();
+                if (_rightSel == 0 && _passOpen) _pass.RefreshTabs();
             };
             _right.Controls.Add(_rightTabs);
             _right.Controls.Add(_memo);
             _right.Controls.Add(_calc);
             _right.Controls.Add(_pass);
+            _right.Controls.Add(_powerPanel);
             _right.SizeChanged += delegate { ApplyRightLayout(); };
 
             // 停靠顺序：Fill 最先加（最后布局），Right 次之，Top 最后加
@@ -182,12 +210,18 @@ namespace DDTDesktop
             _right.Visible = false;  // 加入 Controls 后会被改回可见，这里再压一次（否则启动就多一条空栏、窗口还宽 280）
             _memo.Visible = false;   // 显式再关一次，避免被布局流程改回可见
             _calc.Visible = false;
+            _powerPanel.Visible = false;
             _pass.Visible = false;
 
             // 加速：每 2 秒检查一次有没有新开的 Flash 插件进程需要注入
-            _speedTimer = new Timer { Interval = 2000 };
-            _speedTimer.Tick += delegate { if (SpeedEngine.Ratio > 1.001) SpeedEngine.Maintain(); };
+            _speedTimer = new Timer { Interval = 3000 };
+            _speedTimer.Tick += delegate { SpeedEngine.MaintainAsync(); };
             _speedTimer.Start();
+
+            // 房间自动准备/开始：每 3 秒看一次右下角按钮（开始=橙 / 准备=绿）
+            _roomTimer = new Timer { Interval = 1000 };
+            _roomTimer.Tick += delegate { RoomAutoTick(); };
+            _roomTimer.Enabled = false;   // 改成账号级开关：有账号打开时才启用
 
             // 回合（自动切标签）由页面标题信号驱动：见 GamePanel 的 TitleChanged 处理。
         }
@@ -203,29 +237,40 @@ namespace DDTDesktop
         /// </summary>
         void OpenTool(int idx)
         {
-            bool calc = _calcOpen, memo = _memoOpen, pass = _passOpen;
+            bool calc = _calcOpen, memo = _memoOpen, pass = _passOpen, power = _powerOpen;
             if (idx == 0) pass = true;
             else if (idx == 1) { if (!Settings.Current.CalcEnabled) return; calc = true; }
+            else if (idx == 3) power = true;
             else memo = true;
-            SetRightPanel(calc, memo, pass);
+            SetRightPanel(calc, memo, pass, power);
             _rightSel = idx;
             ApplyRightLayout();
         }
 
-        void SetMemoVisible(bool on) { SetRightPanel(_calcOpen, on, _passOpen); }
+        void SetMemoVisible(bool on) { SetRightPanel(_calcOpen, on, _passOpen, _powerOpen); }
         void SetCalcVisible(bool on)
         {
             if (on && !Settings.Current.CalcEnabled) return;
-            SetRightPanel(on, _memoOpen, _passOpen);
+            SetRightPanel(on, _memoOpen, _passOpen, _powerOpen);
         }
-        void SetPassVisible(bool on) { SetRightPanel(_calcOpen, _memoOpen, on); }
+        void SetPassVisible(bool on) { SetRightPanel(_calcOpen, _memoOpen, on, _powerOpen); }
+        void SetPowerVisible(bool on) { SetRightPanel(_calcOpen, _memoOpen, _passOpen, on); }
+
+        /// <summary>按工具 id 关闭（右侧 tab 上的 × 调这里）</summary>
+        void CloseTool(int id)
+        {
+            if (id == 0) SetPassVisible(false);
+            else if (id == 1) SetCalcVisible(false);
+            else if (id == 2) SetMemoVisible(false);
+            else if (id == 3) SetPowerVisible(false);
+        }
 
         /// <summary>
         /// 右侧追加空间统一入口：工具可以同时打开多个，但同一时间只显示一个，
         /// 多个已打开时在顶部显示选项卡切换（自动托管 / 屏距计算 / 备忘录）。
         /// 首次打开时窗口向右加宽 RightWidth，最后一个关闭时收回。
         /// </summary>
-        void SetRightPanel(bool calc, bool memo, bool pass)
+        void SetRightPanel(bool calc, bool memo, bool pass, bool power)
         {
             if (_right == null) return;
             bool wasVisible = _right.Visible;
@@ -234,12 +279,14 @@ namespace DDTDesktop
             if (pass && !_passOpen) _rightSel = 0;
             else if (calc && !_calcOpen) _rightSel = 1;
             else if (memo && !_memoOpen) _rightSel = 2;
+            else if (power && !_powerOpen) _rightSel = 3;
 
             _calcOpen = calc;
             _memoOpen = memo;
             _passOpen = pass;
+            _powerOpen = power;
 
-            bool any = calc || memo || pass;
+            bool any = calc || memo || pass || power;
             if (!any) _rightSel = -1;
             else if (!IsToolOpen(_rightSel)) _rightSel = FirstOpenTool();
 
@@ -264,6 +311,7 @@ namespace DDTDesktop
             if (sel == 0) return _passOpen;
             if (sel == 1) return _calcOpen;
             if (sel == 2) return _memoOpen;
+            if (sel == 3) return _powerOpen;
             return false;
         }
 
@@ -272,6 +320,7 @@ namespace DDTDesktop
             if (_passOpen) return 0;
             if (_calcOpen) return 1;
             if (_memoOpen) return 2;
+            if (_powerOpen) return 3;
             return -1;
         }
 
@@ -280,54 +329,186 @@ namespace DDTDesktop
         {
             if (_right == null || _rightTabs == null) return;
 
+            // 关键：先把四个工具面板全部藏起来，再打开当前选中的那个。
+            // 之前只在"已打开的工具"里循环设 Visible，全部关闭时又提前 return，
+            // 会导致最后关闭的面板 Visible 一直是 true（父容器藏起来看不见），
+            // 下次单独打开别的工具时它就跟着冒出来（z-order 靠前的会盖住真正要显示的）。
+            _pass.Visible = false;
+            _calc.Visible = false;
+            _memo.Visible = false;
+            _powerPanel.Visible = false;
+
+            var ids = new List<int>();
             var tools = new List<Control>();
             var names = new List<string>();
-            if (_passOpen) { tools.Add(_pass); names.Add("托管"); }
-            if (_calcOpen) { tools.Add(_calc); names.Add("屏距"); }
-            if (_memoOpen) { tools.Add(_memo); names.Add("备忘录"); }
+            if (_passOpen) { ids.Add(0); tools.Add(_pass); names.Add("托管"); }
+            if (_calcOpen) { ids.Add(1); tools.Add(_calc); names.Add("屏距"); }
+            if (_memoOpen) { ids.Add(2); tools.Add(_memo); names.Add("备忘录"); }
+            if (_powerOpen) { ids.Add(3); tools.Add(_powerPanel); names.Add("力度"); }
 
             int n = tools.Count;
-            if (n == 0) { _rightTabs.Visible = false; return; }
-            if (_rightSel < 0 || _rightSel >= n) _rightSel = 0;
+            if (n == 0) { _rightTabs.Visible = false; _rightIds.Clear(); return; }
+
+            // _rightSel 是工具 id（0~3），选项卡里是压缩后的位置，这里做一次映射
+            int sel = ids.IndexOf(_rightSel);
+            if (sel < 0) { sel = 0; _rightSel = ids[0]; }
+            _rightIds.Clear();
+            _rightIds.AddRange(ids);
 
             int w = _right.ClientSize.Width;
             int h = _right.ClientSize.Height;
 
-            _rightTabs.Visible = n > 1;
-            int top = 0;
-            if (n > 1)
+            // 只要开着工具就显示选项卡（单个工具也显示），关闭按钮在 tab 右侧的 × 上
+            _rightTabs.Visible = n > 0;
+            if (n > 0)
             {
                 _rightTabs.Dock = DockStyle.None;
                 _rightTabs.Bounds = new Rectangle(0, 0, w, RightTabsH);
-                _rightTabs.SetItems(names, _rightSel);
-                top = RightTabsH;
+                _rightTabs.SetItems(names, sel);
             }
+            int top = RightTabsH;
 
             for (int i = 0; i < n; i++)
             {
                 var c = tools[i];
                 c.Dock = DockStyle.None;
-                c.Visible = (i == _rightSel);
+                c.Visible = (i == sel);
                 c.Bounds = new Rectangle(0, top, w, Math.Max(80, h - top));
             }
         }
 
         /// <summary>全局加速：写入共享内存并注入到各 Flash 插件进程（内置 speedhook32.dll，无外部依赖）</summary>
-        void ApplySpeed(double v)
+        /// <summary>保存了「房间自动准备/开始」的账号名集合（重启后自动恢复）</summary>
+        static HashSet<string> RoomAutoUsers()
+        {
+            var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                string f = Paths.Data("room_auto_accounts.txt");
+                if (File.Exists(f))
+                    foreach (var line in File.ReadAllLines(f))
+                        if (!string.IsNullOrWhiteSpace(line)) set.Add(line.Trim());
+            }
+            catch { }
+            return set;
+        }
+
+        void SaveRoomAutoUsers()
         {
             try
             {
-                // 倍速不落盘（用户要求：每次启动回到 1.0x），只在本次运行内生效
-                Settings.Current.SpeedRatio = v;
-                File.AppendAllText(DataFile("speed.log"),
-                    DateTime.Now.ToString("HH:mm:ss.fff") + " ApplySpeed " + v.ToString("0.0") + Environment.NewLine);
+                var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var t in _tabs) if (t.Panel != null && t.Panel.RoomReadyAuto) set.Add(t.User);
+                File.WriteAllLines(Paths.Data("room_auto_accounts.txt"), new List<string>(set));
             }
-            catch (Exception ex)
-            {
-                try { File.AppendAllText(DataFile("speed.log"), DateTime.Now.ToString("HH:mm:ss.fff") + " ApplySpeed EX " + ex.Message + Environment.NewLine); } catch { }
-            }
-            try { SpeedEngine.SetRatio(v); } catch { }
+            catch { }
         }
+
+        /// <summary>有账号开了房间托管 → 所有标签都要保持渲染（否则后台截不到图）</summary>
+        void RefreshRoomKeep()
+        {
+            bool any = false;
+            foreach (var t in _tabs) if (t.Panel != null && t.Panel.RoomReadyAuto) { any = true; break; }
+            GamePanel.KeepRendering = any;
+            SaveRoomAutoUsers();
+            try
+            {
+                int on = 0;
+                foreach (var t in _tabs) if (t.Panel != null && t.Panel.RoomReadyAuto) on++;
+                File.AppendAllText(DataFile("room_auto.log"),
+                    DateTime.Now.ToString("HH:mm:ss.fff") + " 开关变更：房间托管账号数=" + on +
+                    " 渲染保持=" + any + Environment.NewLine);
+            }
+            catch { }
+            var act = ActiveGamePanel;
+            foreach (var t in _tabs) if (t.Panel != null) t.Panel.SetActive(t.Panel == act);
+            if (_roomTimer != null)
+            {
+                _roomTimer.Enabled = any;
+                if (any)
+                {
+                    // 刚开启时别等下一拍：清掉旧冷却并立刻扫一轮（之前最多要等 12s 冷却 + 一个扫描周期）
+                    foreach (var t in _tabs)
+                        if (t.Panel != null && t.Panel.RoomReadyAuto)
+                        {
+                            t.RoomLastState = RoomAuto.State.None;
+                            t.RoomLastClick = DateTime.MinValue;
+                        }
+                    RoomAutoTick();
+                    try
+                    {
+                        File.AppendAllText(DataFile("room_auto.log"),
+                            DateTime.Now.ToString("HH:mm:ss.fff") + " 开启后立即扫描" + Environment.NewLine);
+                    }
+                    catch { }
+                }
+            }
+        }
+
+        /// <summary>房间自动准备/开始：逐个标签探测，命中就点一下（带冷却，防重复点击变成取消）</summary>
+        volatile bool _roomBusy;
+
+        void RoomAutoTick()
+        {
+            if (_bossMuted || _roomBusy) return;
+            GameTab[] snap;
+            try
+            {
+                var list = new List<GameTab>();
+                foreach (var t in _tabs) if (t.Panel != null && t.Panel.RoomReadyAuto) list.Add(t);
+                snap = list.ToArray();
+            }
+            catch { return; }
+            if (snap.Length == 0) return;
+            _roomBusy = true;
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                try { RoomAutoScan(snap); }
+                catch { }
+                finally { _roomBusy = false; }
+            });
+        }
+
+        /// <summary>在后台线程跑：截图 + 判状态 + 发点击（都不碰 UI）</summary>
+        void RoomAutoScan(GameTab[] snap)
+        {
+            var now = DateTime.Now;
+            foreach (var t in snap)
+            {
+                var gp = t.Panel;
+                if (gp == null) continue;
+                Point click; string diag;
+                var st = gp.ProbeRoom(out click, out diag);
+                if ((now - t.RoomLastNoneLog).TotalMilliseconds > 3000)
+                {
+                    t.RoomLastNoneLog = now;
+                    try
+                    {
+                        File.AppendAllText(DataFile("room_auto.log"),
+                            now.ToString("HH:mm:ss.fff") + " " + t.User + " " + diag + Environment.NewLine);
+                    }
+                    catch { }
+                }
+                if (st == RoomAuto.State.None) { t.RoomLastClick = DateTime.MinValue; continue; }
+
+                // 不再按"同状态 12 秒冷却"跳过：每轮扫到 开始/准备 就点；
+                // 点完状态会变成取消/None，下一轮自然不会重复点。
+
+                if (gp.ClickAt(click))
+                {
+                    t.RoomLastState = st;
+                    t.RoomLastClick = now;
+                    try
+                    {
+                        File.AppendAllText(DataFile("room_auto.log"),
+                            now.ToString("HH:mm:ss.fff") + " " + t.User + " " + (st == RoomAuto.State.Start ? "开始" : "准备") +
+                            " @" + click.X + "," + click.Y + Environment.NewLine);
+                    }
+                    catch { }
+                }
+            }
+        }
+
 
         /// <summary>启动时按设置里的默认窗口模式应用一次（以前只在打开设置对话框后才生效）</summary>
         protected override void OnShown(EventArgs e)
@@ -336,16 +517,12 @@ namespace DDTDesktop
             try
             {
                 var st = Settings.Current;
-                // 倍速每次启动都重置为 1.0x（不记忆上次）
-                st.SpeedRatio = 1.0;
-                _tabBar.SetSpeed(1.0, false);
-                File.AppendAllText(DataFile("speed.log"),
-                    DateTime.Now.ToString("HH:mm:ss.fff") + " startup reset speed to 1.0" + Environment.NewLine);
-                SpeedEngine.SetRatio(1.0);
+                // 变速改为按标签页独立（1.0~5.0），启动时全部为 1.0x
                 bool full = st.LastWindowMode == "full" ? true
                           : st.LastWindowMode == "min" ? false
                           : st.DefaultFullscreen;
                 SetWindowMode(full);
+                if (Settings.Current.AssistAutoOpen) OpenTool(0);
             }
             catch { }
             CheckUpdateInBackground();
@@ -378,10 +555,11 @@ namespace DDTDesktop
             catch { }
         }
 
-        void OpenGameTab(string user, string url, string note)
+        void OpenGameTab(string user, string url, string note, string platform)
         {
-            string cacheDir = Path.Combine(Paths.CacheDir, "tab" + _nextCacheIndex);
-            _nextCacheIndex++;
+            // 每个账号固定一个缓存目录（acc_<hash>），同一账号同时多开时才加 _2/_3
+            string cacheName = AccountCache.NextName(platform, user, IsCacheNameInUse);
+            string cacheDir = Path.Combine(Paths.CacheDir, cacheName);
 
             var gp = new GamePanel(this, cacheDir);
             gp.TabClosed += delegate (object s, EventArgs e) { CloseGameTabByPanel(gp); };
@@ -399,7 +577,13 @@ namespace DDTDesktop
             gp.LoadGame(url);
 
             _content.Controls.Add(gp);
+            // 房间托管按「标签」绑定：同一个账号开第二个标签时不继承（1:1）
+            // 持久化只在本次运行中给该账号的**第一个**标签回填一次
+            bool restore = RoomAutoUsers().Contains(user) && !_roomAutoApplied.Contains(user);
+            if (restore) _roomAutoApplied.Add(user);
+            gp.RoomReadyAuto = restore;
             _tabs.Add(new GameTab { User = user, Note = note, Panel = gp });
+            if (gp.RoomReadyAuto) RefreshRoomKeep();
             _tabBar.AddTab(string.IsNullOrWhiteSpace(note) ? user : note); // 有备注就用备注当标签名
             AppendTabEvent("TABLOGIN " + user + " " + DateTimeOffset.Now.ToUnixTimeMilliseconds());
             _tabs[_tabs.Count - 1].Panel.ManualMuted = Settings.Current.DefaultMute || Settings.Current.MuteNewTabs;
@@ -407,6 +591,46 @@ namespace DDTDesktop
             SetWindowMode(_fullscreen); // 尺寸模式全局保持（最小/完整窗口由标题栏图标切换）
             _workspace.ApplySettings(); // 刷新在线标记
             if (_passOpen) _pass.RefreshTabs();
+        }
+
+        /// <summary>该缓存目录名是否已被打开中的标签占用（同账号多开才需要 _2/_3）</summary>
+        bool IsCacheNameInUse(string name)
+        {
+            foreach (var t in _tabs)
+                if (t.Panel != null && t.Panel.CacheDirName == name) return true;
+            return false;
+        }
+
+        /// <summary>清空某账号的本地缓存（二次确认；标签开着时先要求关闭）</summary>
+        void ClearAccountCache(Account a)
+        {
+            var dirs = AccountCache.Dirs(a.Platform, a.User);
+            if (dirs.Count == 0)
+            {
+                _workspace.SetStatus("账号 " + a.User + " 还没有本地缓存目录", true);
+                return;
+            }
+            foreach (var t in _tabs)
+            {
+                if (t.Panel == null) continue;
+                foreach (var d in dirs)
+                    if (t.Panel.CacheDirName == Path.GetFileName(d))
+                    {
+                        _workspace.SetStatus("账号 " + a.User + " 的游戏标签还开着，请先关闭该标签再清空缓存", true);
+                        return;
+                    }
+            }
+
+            long mb = AccountCache.Size(dirs) / (1024 * 1024);
+            if (!ConfirmDialog.Ask(this, "清空缓存",
+                "将删除账号 " + a.User + " 的本地缓存（约 " + mb + " MB）。\n下次进入游戏需要重新下载素材。"))
+                return;
+            if (!ConfirmDialog.Ask(this, "再次确认",
+                "再次确认：清空 " + a.User + " 的缓存后无法恢复，确定继续吗？"))
+                return;
+
+            long freed = AccountCache.Delete(dirs);
+            _workspace.SetStatus("已清空 " + a.User + " 的缓存，释放约 " + Math.Max(1, freed / (1024 * 1024)) + " MB", false);
         }
 
         void OpenSettings()
@@ -452,6 +676,25 @@ namespace DDTDesktop
             // 去重全部交给 GamePanel 的 latch（一次出手只触发一次，标题复位后重新武装）
 
             // 自动过回合：这个账号开了开关 → 不切屏、不抢焦点，直接给它的页面按一次 P
+            if (gp.AutoBury)
+            {
+                bool left = _tabs[idx].BuryLeft;
+                _tabs[idx].BuryLeft = !left;
+                var panel = gp;
+                System.Threading.ThreadPool.QueueUserWorkItem(delegate
+                {
+                    string how = panel.SendBurySequence(left);
+                    try
+                    {
+                        File.AppendAllText(DataFile("auto_pass.log"),
+                            DateTime.Now.ToString("HH:mm:ss.fff") + " bury(1+2) -> tab" + (idx + 1) + " " + _tabs[idx].User +
+                            " [" + how + "]" + Environment.NewLine);
+                    }
+                    catch { }
+                });
+                return;
+            }
+
             if (gp.AutoPass)
             {
                 // 记住用户此刻正在看的标签：SendPassKey 会把 CEF 内部焦点给到后台标签，
@@ -474,7 +717,8 @@ namespace DDTDesktop
                 return;
             }
 
-            if (_tabBar.Selected != idx) _tabBar.Selected = idx;
+            bool switched = _tabBar.Selected != idx;
+            if (switched) _tabBar.Selected = idx;
             // 老板模式（F9：全部静音 + 窗口隐藏）期间不要抢焦点/弹窗出来
             if (Settings.Current.BringToFrontOnTurn && !_bossMuted)
             {
@@ -486,6 +730,14 @@ namespace DDTDesktop
                     SetForegroundWindow(Handle);
                 }
                 catch { }
+            }
+            if (switched)
+            {
+                // 窗口从后台被拉到前台时，WinForms 可能把焦点还给右侧工具栏里的输入框
+                // （力度帮打的力度框、备忘录），Chromium 也可能把 DOM 焦点还给隐藏 input，
+                // 结果按空格开火触发输入法。这里统一把焦点交给游戏页并清掉 DOM 焦点。
+                try { if (ActiveControl is TextBox) ActiveControl = null; } catch { }
+                try { gp.FocusGame(); gp.ClearDomFocus(); } catch { }
             }
             try
             {
@@ -895,6 +1147,12 @@ namespace DDTDesktop
         [STAThread]
         static void Main()
         {
+            // 必须在创建任何 IWin32Window 之前调用：Bootstrap 首次运行会弹"释放运行库"的小窗（WithSplash），
+            // 这个窗口一创建，后面再调 SetCompatibleTextRenderingDefault 就会抛
+            // "在应用程序中创建第一个 IWin32Window 对象之前…"，导致单文件版首次启动报"启动失败"。
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+
             // Main 里不能出现 CefSharp 类型：运行库目录/程序集解析要先在 Bootstrap 里准备好
             try { Bootstrap.Prepare(); }
             catch (Exception ex)
@@ -939,7 +1197,11 @@ namespace DDTDesktop
             settings.CefCommandLineArgs.Add("allow-outdated-plugins", "1");
             settings.CefCommandLineArgs.Add("plugin-policy", "allow");
             settings.CefCommandLineArgs.Add("run-all-flash-in-allow-listing", "1");
-            settings.CefCommandLineArgs["disable-features"] = "PreferHtmlOverPlugins,BlockSmallPlugins,PluginPlaceholder";
+            settings.CefCommandLineArgs["disable-features"] = "PreferHtmlOverPlugins,BlockSmallPlugins,PluginPlaceholder,CalculateNativeWinOcclusion";
+            // 多开托管：后台/被遮挡的标签也要正常出帧，否则截图是空的
+            settings.CefCommandLineArgs["disable-backgrounding-occluded-windows"] = "1";
+            settings.CefCommandLineArgs["disable-renderer-backgrounding"] = "1";
+            settings.CefCommandLineArgs["disable-background-timer-throttling"] = "1";
             settings.CefCommandLineArgs["enable-features"] = "AllowFlashInListing";
 
             // ===== 渲染：不额外加任何 GPU 开关 =====
@@ -977,8 +1239,6 @@ namespace DDTDesktop
                 return;
             }
 
-            Application.EnableVisualStyles();
-            Application.SetCompatibleTextRenderingDefault(false);
             // 全局异常记录（排查崩溃用）
             Application.ThreadException += delegate (object s, System.Threading.ThreadExceptionEventArgs e)
             {
