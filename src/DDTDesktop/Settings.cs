@@ -35,6 +35,8 @@ namespace DDTDesktop
         public string NextTabKey = "F3";        // 下一个游戏标签
         public bool AutoSwitchOnTurn = true;    // 回合开始时自动切到对应标签（读页面标题）
         public bool BringToFrontOnTurn = true;  // 回合自动切换时把客户端置顶/取消最小化
+        /// <summary>掉线自动重连：崩溃/断网/睡眠恢复后自动重新登录并重载游戏（默认开）</summary>
+        public bool AutoReconnect = true;
         public bool CalcEnabled;                // 屏距计算工具（默认隐藏，关于页连点项目名 10 次后可开启）
         public bool CalcTapFire;               // 屏距页：点击风力表某一行直接代打
         public int PowerAssistBiasMs = -160;    // 力度帮打校准（毫秒，1x）：默认 -160
@@ -89,6 +91,7 @@ namespace DDTDesktop
                     s.NextTabKey = Str(el, "NextTabKey", s.NextTabKey);
                     s.AutoSwitchOnTurn = Attr(el, "AutoSwitchOnTurn", s.AutoSwitchOnTurn);
                     s.BringToFrontOnTurn = Attr(el, "BringToFrontOnTurn", s.BringToFrontOnTurn);
+                    s.AutoReconnect = Attr(el, "AutoReconnect", s.AutoReconnect);
                     s.CalcEnabled = Attr(el, "CalcEnabled", s.CalcEnabled);
                     s.PowerAssistBiasMs = Int(el, "PowerAssistBiasMs3", s.PowerAssistBiasMs);
                     s.CalcTapFire = Attr(el, "CalcTapFire", s.CalcTapFire);
@@ -127,6 +130,7 @@ namespace DDTDesktop
                     new XAttribute("NextTabKey", NextTabKey ?? ""),
                     new XAttribute("AutoSwitchOnTurn", AutoSwitchOnTurn),
                     new XAttribute("BringToFrontOnTurn", BringToFrontOnTurn),
+                    new XAttribute("AutoReconnect", AutoReconnect),
                     new XAttribute("CalcEnabled", CalcEnabled),
                     new XAttribute("PowerAssistBiasMs3", PowerAssistBiasMs),
                     new XAttribute("CalcTapFire", CalcTapFire)).Save(FilePath);

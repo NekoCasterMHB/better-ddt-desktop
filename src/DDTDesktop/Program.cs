@@ -5,6 +5,8 @@ using System.Drawing;
 using System.IO;
 using System.Windows.Forms;
 using System.Runtime.InteropServices;
+using System.Net.NetworkInformation;
+using Microsoft.Win32;
 using CefSharp;
 using CefSharp.WinForms;
 
@@ -31,6 +33,18 @@ namespace DDTDesktop
         public DateTime RoomLastClick = DateTime.MinValue;
         public DateTime RoomLastNoneLog = DateTime.MinValue;
         public bool BuryLeft = true;      // 自埋方向交替：true=下一次按左
+
+        // ---- 掉线自动重连状态 ----
+        public string StatusBadge;        // 标签角标："重连中" / "重连失败" / "需手动登录"
+        public bool ReconnectBusy;
+        public int ReconnectAttempt;
+        public bool ReconnectGaveUp;
+        public bool WatchArmed;           // 已经见过游戏 socket，之后连不上了才判定掉线
+        public int WatchMisses;           // 连续几次 5s 检查没有游戏连接
+        public DateTime NextAttemptUtc = DateTime.MinValue;
+        public DateTime ReconnectWindowUtc = DateTime.MinValue;
+        public DateTime LastWatchLogUtc = DateTime.MinValue;
+        public DateTime CreatedUtc = DateTime.UtcNow;
     }
 
     public class MainForm : Form
@@ -66,6 +80,9 @@ namespace DDTDesktop
         Rectangle _restoreBounds;
         Timer _speedTimer;
         Timer _roomTimer;
+        Timer _reconnectTimer;                     // 掉线看门狗：2s 一拍，socket 检查 5s 一次
+        DateTime _nextWatchUtc = DateTime.MinValue;
+        DateTime _lastWakeReconnectUtc = DateTime.MinValue;
         MemoPanel _memo;
         CalcPanel _calc;
         AutoPassPanel _pass;
@@ -155,7 +172,9 @@ namespace DDTDesktop
             _tabBar.TabCloseRequested += delegate (object s, int idx)
             {
                 if (idx < 0 || idx >= _tabs.Count) return;
-                if (Settings.Current.ConfirmCloseTab
+                // 已经停在登录页（ddts.wan.com/index/guide）的标签没有在线连接，不必二次确认
+                bool atLogin = _tabs[idx].Panel != null && _tabs[idx].Panel.IsAtLoginPage;
+                if (Settings.Current.ConfirmCloseTab && !atLogin
                     && !ConfirmDialog.Ask(this, "关闭标签", "关闭后将断开该账号的游戏连接，确定关闭吗？"))
                     return;
                 CloseGameTab(idx);
@@ -163,6 +182,12 @@ namespace DDTDesktop
             _tabBar.TabReloadRequested += delegate (object s, int idx)
             {
                 if (idx < 0 || idx >= _tabs.Count) return;
+                // 登录页上点刷新：关掉这个标签并用同一账号重新登录（旧 URL 的 key 已失效）
+                if (_tabs[idx].Panel != null && _tabs[idx].Panel.IsAtLoginPage)
+                {
+                    RestartAccountTab(idx);
+                    return;
+                }
                 // 自定义二次确认（替代游戏页原生 onbeforeunload 弹窗）
                 if (!Settings.Current.ConfirmReload
                     || ConfirmDialog.Ask(this, "刷新游戏", "刷新会重新加载游戏页面并重新连接，确定要刷新吗？"))
@@ -274,6 +299,8 @@ namespace DDTDesktop
             _speedTimer = new Timer { Interval = 3000 };
             _speedTimer.Tick += delegate { SpeedEngine.MaintainAsync(); };
             _speedTimer.Start();
+
+            InitReconnect();
 
             // 房间自动准备/开始：每 3 秒看一次右下角按钮（开始=橙 / 准备=绿）
             _roomTimer = new Timer { Interval = 1000 };
@@ -600,7 +627,7 @@ namespace DDTDesktop
             catch { }
         }
 
-        void OpenGameTab(string user, string url, string note, string platform)
+        void OpenGameTab(string user, string url, string note, string platform, int insertAt = -1)
         {
             // 每个账号固定一个缓存目录（acc_<hash>），同一账号同时多开时才加 _2/_3
             string cacheName = AccountCache.NextName(platform, user, IsCacheNameInUse);
@@ -608,6 +635,7 @@ namespace DDTDesktop
 
             var gp = new GamePanel(this, cacheDir);
             gp.TabClosed += delegate (object s, EventArgs e) { CloseGameTabByPanel(gp); };
+            gp.Disconnected += OnGameDisconnected;
             // 页面标题检测到「轮到你出手了」→ 切到**这个面板所在的标签**
             // 注意不能按账号名找：同名账号（同一号开两个标签）会永远命中第一个，导致跳错账号
             gp.TurnDetected += delegate
@@ -637,6 +665,17 @@ namespace DDTDesktop
             SetWindowMode(_fullscreen); // 尺寸模式全局保持（最小/完整窗口由标题栏图标切换）
             _workspace.ApplySettings(); // 刷新在线标记
             if (IsToolOpen(ToolPass)) _pass.RefreshTabs();
+
+            // 指定插入位置（登录页刷新重开时用来保持原标签位置）
+            int newIdx = _tabs.Count - 1;
+            if (insertAt >= 0 && insertAt < newIdx)
+            {
+                var moved = _tabs[newIdx];
+                _tabs.RemoveAt(newIdx);
+                _tabs.Insert(insertAt, moved);
+                _tabBar.MoveTab(newIdx, insertAt);
+                SwitchTo(insertAt);
+            }
         }
 
         /// <summary>该缓存目录名是否已被打开中的标签占用（同账号多开才需要 _2/_3）</summary>
@@ -852,6 +891,59 @@ namespace DDTDesktop
             }
         }
 
+        /// <summary>
+        /// 登录页（ddts.wan.com/index/guide）上点刷新：关掉这个标签并用保存的账号重新登录，
+        /// 重新打开的标签仍放回原来的位置。旧的游戏 URL key 一次性，不能直接 Reload。
+        /// </summary>
+        void RestartAccountTab(int idx)
+        {
+            if (idx < 0 || idx >= _tabs.Count) return;
+            var t = _tabs[idx];
+            string user = t.User, platform = t.Platform, note = t.Note;
+            Account acc = FindAccount(platform, user);
+            if (acc == null || string.IsNullOrEmpty(acc.Pass))
+            {
+                _workspace.SetStatus("账号 " + user + " 没有保存密码，无法自动重新登录", true);
+                return;
+            }
+
+            int at = idx;
+            CloseGameTab(idx);   // 登录页没有在线连接，直接关，不再二次确认
+            _workspace.SetStatus("正在重新登录账号 " + user + " ...", false);
+            string pass = acc.Pass, sid = acc.ServerId;
+
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                Protocol.LoginResult r = null;
+                try { r = Protocol.Login(user, pass, sid, platform); }
+                catch (Exception ex) { Diag.Log("disconnect.log", "user=" + user + " 登录页重开异常: " + ex.Message); }
+                try
+                {
+                    if (!IsHandleCreated || IsDisposed) return;
+                    BeginInvoke((Action)delegate
+                    {
+                        try
+                        {
+                            if (r != null && r.Ok && !string.IsNullOrEmpty(r.GameUrl))
+                            {
+                                OpenGameTab(user, r.GameUrl, note, platform, Math.Min(at, _tabs.Count));
+                                _workspace.SetStatus("账号 " + user + " 已重新登录", false);
+                                Diag.Log("disconnect.log", "user=" + user + " 登录页刷新：已关闭旧标签并重新打开");
+                            }
+                            else
+                            {
+                                string msg = r == null ? "登录无响应" : (r.Message ?? "");
+                                _workspace.SetStatus("账号 " + user + " 重新登录失败：" + msg, true);
+                                Diag.Log("disconnect.log", "user=" + user + " 登录页重开失败: " + msg);
+                            }
+                        }
+                        catch { }
+                    });
+                }
+                catch { }
+            });
+        }
+
         void SwitchTo(int idx)
         {
             if (idx == TabBar.HomeIndex)
@@ -899,13 +991,333 @@ namespace DDTDesktop
                 string b = "";
                 if (p != null)
                 {
-                    if (p.Speed > 1.001) b = p.Speed.ToString("0.0") + "x";
+                    if (!string.IsNullOrEmpty(_tabs[i].StatusBadge)) b = _tabs[i].StatusBadge;   // 重连状态优先
+                    else if (p.Speed > 1.001) b = p.Speed.ToString("0.0") + "x";
                     else if (p.Turn == GamePanel.TurnBehavior.AutoBury) b = "自埋";
                     else if (p.RoomReadyAuto) b = "托管";
                     else if (p.Turn == GamePanel.TurnBehavior.AutoPass) b = "pass";
                 }
                 _tabBar.SetBadge(i, b);
             }
+        }
+
+        // ---------------- 掉线自动重连 ----------------
+        //
+        // 触发来源三处：
+        //   1. GamePanel 的崩溃钩子（渲染进程退出 / Flash 插件崩溃 / 主框架加载失败）
+        //   2. 连接看门狗：ppapi 进程曾连上游戏服，之后连续 30s 没有任何非 HTTP 连接
+        //      （阈值取 30s 而不是 15s：切频道/进退房间时 socket 会短暂断开，别误判成掉线）
+        //   3. 系统睡眠恢复 / 网络恢复
+        // 处理方式：用保存的账号密码重新走 Protocol.Login 拿新 GameUrl（旧 key 一次性），
+        // 再让标签整体重建浏览器；失败按 5s/15s/45s 退避，3 次后停手等用户手动处理。
+
+        void InitReconnect()
+        {
+            _reconnectTimer = new Timer { Interval = 2000 };
+            _reconnectTimer.Tick += delegate { ReconnectTick(); };
+            _reconnectTimer.Start();
+            try
+            {
+                SystemEvents.PowerModeChanged += OnPowerModeChanged;
+                NetworkChange.NetworkAvailabilityChanged += OnNetworkAvailabilityChanged;
+            }
+            catch { }
+        }
+
+        void OnGameDisconnected(object sender, GameDisconnectedArgs e)
+        {
+            var gp = sender as GamePanel;
+            if (gp == null) return;
+            if (InvokeRequired)
+            {
+                try { BeginInvoke((Action)delegate { OnGameDisconnected(sender, e); }); } catch { }
+                return;
+            }
+            for (int i = 0; i < _tabs.Count; i++)
+            {
+                var t = _tabs[i];
+                if (!ReferenceEquals(t.Panel, gp)) continue;
+
+                Diag.Log("disconnect.log", "user=" + t.User + " accountTag=" + gp.AccountTag
+                    + " kind=" + e.Kind + " detail=" + e.Detail
+                    + " speed=" + gp.Speed.ToString("0.0") + " uptimeMin="
+                    + Math.Max(0, (int)(DateTime.UtcNow - t.CreatedUtc).TotalMinutes));
+
+                if (!Settings.Current.AutoReconnect) return;
+                if (t.ReconnectGaveUp || t.ReconnectBusy) return;
+
+                DateTime now = DateTime.UtcNow;
+                // 5 分钟内的反复掉线共享同一组重试次数，避免"连上就掉"无限循环
+                if ((now - t.ReconnectWindowUtc).TotalSeconds > 300)
+                {
+                    t.ReconnectWindowUtc = now;
+                    t.ReconnectAttempt = 0;
+                    t.ReconnectGaveUp = false;
+                }
+                t.NextAttemptUtc = now;
+                t.WatchArmed = false;
+                t.WatchMisses = 0;
+                SetTabStatus(t, "重连中");
+                return;
+            }
+        }
+
+        void ReconnectTick()
+        {
+            if (!Settings.Current.AutoReconnect)
+            {
+                // 关闭开关后清掉残留角标；正在飞的登录请求回来时会自己放弃
+                for (int i = 0; i < _tabs.Count; i++)
+                    if (!string.IsNullOrEmpty(_tabs[i].StatusBadge))
+                    {
+                        _tabs[i].StatusBadge = "";
+                        UpdateTabBadges();
+                    }
+                return;
+            }
+
+            bool watchDue = DateTime.UtcNow >= _nextWatchUtc;
+            if (watchDue) _nextWatchUtc = DateTime.UtcNow.AddSeconds(5);
+
+            for (int i = 0; i < _tabs.Count; i++)
+            {
+                var t = _tabs[i];
+                if (t.Panel == null) continue;
+
+                if (!t.ReconnectBusy && !t.ReconnectGaveUp
+                    && t.NextAttemptUtc != DateTime.MinValue && DateTime.UtcNow >= t.NextAttemptUtc)
+                {
+                    t.NextAttemptUtc = DateTime.MinValue;
+                    TryReconnect(t);
+                }
+                if (watchDue) WatchOne(t);
+            }
+        }
+
+        /// <summary>连接看门狗：只对"已经见过游戏 socket"的标签判定，避免加载页/登录页误报</summary>
+        void WatchOne(GameTab t)
+        {
+            var p = t.Panel;
+            if (p == null) { t.WatchArmed = false; t.WatchMisses = 0; return; }
+            if (!p.IsGameLoaded || t.ReconnectBusy || t.ReconnectGaveUp)
+            {
+                t.WatchArmed = false;
+                t.WatchMisses = 0;
+                return;
+            }
+
+            var pids = SpeedEngine.PidsOf(p);
+            if (pids.Count == 0)
+            {
+                if (!t.WatchArmed)
+                {
+                    // 从未见过 socket：可能是登录页/插件进程还没起来，只留一条诊断（每 60s 最多一条）
+                    if ((DateTime.UtcNow - t.LastWatchLogUtc).TotalSeconds >= 60)
+                    {
+                        t.LastWatchLogUtc = DateTime.UtcNow;
+                        Diag.Log("disconnect.log", "user=" + t.User + " 看门狗：没有 ppapi 进程映射，无法归因（跳过）");
+                    }
+                    return;
+                }
+                // 已经武装过，插件进程却消失了 → 按掉线处理
+                t.WatchMisses++;
+                if (t.WatchMisses < 6) return;
+                t.WatchMisses = 0;
+                t.WatchArmed = false;
+                p.ReportDisconnect("watchdog", "ppapi gone 30s");
+                return;
+            }
+
+            int conns = 0;
+            string desc = "";
+            foreach (int one in pids)
+            {
+                int c;
+                string d;
+                TcpWatch.GetGameConnections(one, out c, out d);
+                conns += c;
+                if (!string.IsNullOrEmpty(d)) desc = desc.Length == 0 ? d : desc + "," + d;
+            }
+
+            if (conns > 0)
+            {
+                if (!t.WatchArmed)
+                {
+                    t.WatchArmed = true;
+                    Diag.Log("disconnect.log", "user=" + t.User + " 看门狗武装 pids=" + JoinInts(pids)
+                        + " conns=" + conns + " remote=" + desc);
+                }
+                t.WatchMisses = 0;
+                if (!string.IsNullOrEmpty(t.StatusBadge) && !t.ReconnectBusy)
+                    SetTabStatus(t, "");   // 手动刷新/重连成功后清掉"重连中/重连失败"角标
+                return;
+            }
+
+            if (!t.WatchArmed) return;   // 还没见过游戏连接：可能还在加载/频道切换，不判定
+            t.WatchMisses++;
+            if (t.WatchMisses < 6) return;   // 5s × 6 = 30s 没有任何游戏连接
+
+            t.WatchMisses = 0;
+            t.WatchArmed = false;
+            p.ReportDisconnect("watchdog", "no game socket 30s pids=" + JoinInts(pids));
+        }
+
+        static string JoinInts(List<int> list)
+        {
+            if (list == null || list.Count == 0) return "";
+            var arr = new string[list.Count];
+            for (int i = 0; i < list.Count; i++) arr[i] = list[i].ToString();
+            return string.Join(",", arr);
+        }
+
+        void TryReconnect(GameTab t)
+        {
+            if (t == null || t.Panel == null || t.ReconnectBusy || t.ReconnectGaveUp) return;
+
+            Account acc = FindAccount(t.Platform, t.User);
+            if (acc == null || string.IsNullOrEmpty(acc.Pass))
+            {
+                t.ReconnectGaveUp = true;
+                SetTabStatus(t, "需手动登录");
+                Diag.Log("disconnect.log", "user=" + t.User + " 没有保存密码，跳过自动重连");
+                return;
+            }
+
+            t.ReconnectBusy = true;
+            int attempt = ++t.ReconnectAttempt;
+            string user = acc.User, pass = acc.Pass, sid = acc.ServerId, platform = acc.Platform;
+            var panel = t.Panel;
+            Diag.Log("disconnect.log", "user=" + user + " 开始第 " + attempt + " 次自动重连");
+
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                Protocol.LoginResult r = null;
+                try { r = Protocol.Login(user, pass, sid, platform); }
+                catch (Exception ex) { Diag.Log("disconnect.log", "user=" + user + " 重连登录异常: " + ex.Message); }
+
+                try
+                {
+                    if (!IsHandleCreated || IsDisposed) return;
+                    BeginInvoke((Action)delegate
+                    {
+                        try
+                        {
+                            if (!_tabs.Contains(t) || t.Panel != panel) return;   // 期间标签被关掉了
+                            t.ReconnectBusy = false;
+                            if (panel.IsGameLoaded)
+                            {
+                                // 重登期间用户已经手动刷新/恢复了，不要再打断
+                                SetTabStatus(t, "");
+                                Diag.Log("disconnect.log", "user=" + user + " 已自行恢复，取消第 " + attempt + " 次重连");
+                                return;
+                            }
+                            if (r != null && r.Ok && !string.IsNullOrEmpty(r.GameUrl))
+                            {
+                                if (!Settings.Current.AutoReconnect)
+                                {
+                                    SetTabStatus(t, "");
+                                    Diag.Log("disconnect.log", "user=" + user + " 自动重连已被关闭，放弃重载");
+                                    return;
+                                }
+                                try { panel.RestartBrowser(r.GameUrl); } catch { }
+                                t.WatchArmed = false;
+                                t.WatchMisses = 0;
+                                SetTabStatus(t, "");
+                                Diag.Log("disconnect.log", "user=" + user + " 第 " + attempt + " 次重连成功");
+                            }
+                            else
+                            {
+                                string msg = r == null ? "登录无响应" : (r.Message ?? "");
+                                Diag.Log("disconnect.log", "user=" + user + " 第 " + attempt + " 次重连失败: " + msg);
+                                if (attempt >= 3)
+                                {
+                                    t.ReconnectGaveUp = true;
+                                    SetTabStatus(t, "重连失败");
+                                    try { _workspace.SetStatus("账号 " + user + " 掉线自动重连失败：" + msg + "，请手动刷新或重新登录", true); } catch { }
+                                }
+                                else
+                                {
+                                    int[] backoff = { 5, 15, 45 };
+                                    int wait = backoff[Math.Min(attempt - 1, backoff.Length - 1)];
+                                    t.NextAttemptUtc = DateTime.UtcNow.AddSeconds(wait);
+                                    SetTabStatus(t, "重连中");
+                                    Diag.Log("disconnect.log", "user=" + user + " " + wait + " 秒后重试");
+                                }
+                            }
+                        }
+                        catch { }
+                    });
+                }
+                catch { }
+            });
+        }
+
+        static Account FindAccount(string platform, string user)
+        {
+            try
+            {
+                foreach (var a in AccountStore.Load())
+                    if (a.Platform == platform && a.User == user) return a;
+            }
+            catch { }
+            return null;
+        }
+
+        void SetTabStatus(GameTab t, string status)
+        {
+            if (t == null) return;
+            t.StatusBadge = status ?? "";
+            UpdateTabBadges();
+        }
+
+        void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
+        {
+            if (e.Mode != PowerModes.Resume) return;
+            Diag.Log("disconnect.log", "系统从睡眠恢复，安排重连");
+            ReconnectAllDelayed("resume");
+        }
+
+        void OnNetworkAvailabilityChanged(object sender, NetworkAvailabilityEventArgs e)
+        {
+            if (!e.IsAvailable) return;
+            ReconnectAllDelayed("network");
+        }
+
+        /// <summary>唤醒/网络恢复后重新验证登录：睡眠一定会掐断 TCP，等看门狗发现太慢</summary>
+        void ReconnectAllDelayed(string why)
+        {
+            try
+            {
+                if (!IsHandleCreated || IsDisposed) return;
+                BeginInvoke((Action)delegate
+                {
+                    try
+                    {
+                        if (!Settings.Current.AutoReconnect) return;
+                        DateTime now = DateTime.UtcNow;
+                        if ((now - _lastWakeReconnectUtc).TotalSeconds < 20) return;   // 网络事件常常连发
+                        _lastWakeReconnectUtc = now;
+
+                        int n = 0;
+                        for (int i = 0; i < _tabs.Count; i++)
+                        {
+                            var t = _tabs[i];
+                            if (t.Panel == null || t.ReconnectBusy) continue;
+                            if (!t.Panel.IsGameLoaded) continue;   // 还在登录页/加载中的标签不动
+                            t.ReconnectGaveUp = false;
+                            // 错开几秒，避免所有标签同时挤登录服
+                            DateTime when = now.AddSeconds(4 + n * 2);
+                            if (t.NextAttemptUtc == DateTime.MinValue || when < t.NextAttemptUtc)
+                                t.NextAttemptUtc = when;
+                            SetTabStatus(t, "重连中");
+                            n++;
+                        }
+                        if (n > 0) Diag.Log("disconnect.log", "触发=" + why + " 安排重连标签数=" + n);
+                    }
+                    catch { }
+                });
+            }
+            catch { }
         }
 
         public bool Fullscreen
@@ -1171,6 +1583,13 @@ namespace DDTDesktop
                 UnregisterHotKey(Handle, HotPrev);
                 UnregisterHotKey(Handle, HotNext);
                 UnregisterHotKey(Handle, HotShot);
+            }
+            catch { }
+            try
+            {
+                SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+                NetworkChange.NetworkAvailabilityChanged -= OnNetworkAvailabilityChanged;
+                if (_reconnectTimer != null) { _reconnectTimer.Stop(); _reconnectTimer.Dispose(); }
             }
             catch { }
 

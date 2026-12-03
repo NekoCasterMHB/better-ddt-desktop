@@ -32,14 +32,80 @@ namespace DDTDesktop
         public void OnDialogClosed(IWebBrowser browserControl, IBrowser browser) { }
     }
 
+    /// <summary>掉线上报：Kind = render-exit / plugin-crash / load-error / watchdog</summary>
+    public class GameDisconnectedArgs : EventArgs
+    {
+        public readonly string Kind;
+        public readonly string Detail;
+        public GameDisconnectedArgs(string kind, string detail) { Kind = kind; Detail = detail; }
+    }
+
+    // 主框架导航失败（DNS/连接被重置/服务器拒绝等）也要当成掉线上报；
+    // 只处理 7road / Default.aspx 的主框架，避免子框架和资源失败误报。
+    public class GameLoadHandler : ILoadHandler
+    {
+        readonly Action<string, string> _onError;
+        public GameLoadHandler(Action<string, string> onError) { _onError = onError; }
+
+        public void OnLoadingStateChange(IWebBrowser chromiumWebBrowser, LoadingStateChangedEventArgs loadingStateChangedArgs) { }
+        public void OnFrameLoadStart(IWebBrowser chromiumWebBrowser, FrameLoadStartEventArgs frameLoadStartArgs) { }
+        public void OnFrameLoadEnd(IWebBrowser chromiumWebBrowser, FrameLoadEndEventArgs frameLoadEndArgs) { }
+
+        public void OnLoadError(IWebBrowser chromiumWebBrowser, LoadErrorEventArgs e)
+        {
+            try
+            {
+                if (e == null || e.Frame == null || !e.Frame.IsMain) return;
+                if ((int)e.ErrorCode == -3) return;   // CefErrorCode.Aborted：页面跳转/取消，不是断线
+                string url = e.FailedUrl ?? "";
+                if (url.IndexOf("7road.net", StringComparison.OrdinalIgnoreCase) < 0
+                    && url.IndexOf("Default.aspx", StringComparison.OrdinalIgnoreCase) < 0) return;
+                if (_onError != null) _onError("load-error", (int)e.ErrorCode + " " + e.ErrorText + " " + url);
+            }
+            catch { }
+        }
+    }
+
     // 抓包探针：记录游戏域所有请求（为识别「战斗回合开始」信号采集数据）
     // CefSharp 87：资源级钩子在 IResourceRequestHandler（RequestHandler.OnBeforeResourceLoad 已移除）
     public class ProbeRequestHandler : CefSharp.Handler.RequestHandler
     {
         readonly string _tag;
+        readonly Action<string, string> _onDisconnect;
+        readonly Action<string, bool> _onNavigateAway;
         static readonly object _lock = new object();
 
-        public ProbeRequestHandler(string tag) { _tag = tag; }
+        public ProbeRequestHandler(string tag, Action<string, string> onDisconnect, Action<string, bool> onNavigateAway)
+        {
+            _tag = tag;
+            _onDisconnect = onDisconnect;
+            _onNavigateAway = onNavigateAway;
+        }
+
+        // 主框架导航：游戏 socket 断开后 SWF 会自己跳回 LOGIN_PATH（config.xml），
+        // 这是"掉线但页面没报错"的最可靠信号。
+        protected override bool OnBeforeBrowse(IWebBrowser browserControl, IBrowser browser, IFrame frame,
+            IRequest request, bool userGesture, bool isRedirect)
+        {
+            try
+            {
+                if (request != null && frame != null && frame.IsMain && _onNavigateAway != null)
+                    _onNavigateAway(request.Url ?? "", userGesture);
+            }
+            catch { }
+            return false;
+        }
+
+        // 渲染进程崩溃 / Flash 插件崩溃：以前这两种情况完全静默，表现就是"标签还在、画面死了"
+        protected override void OnRenderProcessTerminated(IWebBrowser browserControl, IBrowser browser, CefTerminationStatus status)
+        {
+            try { if (_onDisconnect != null) _onDisconnect("render-exit", status.ToString()); } catch { }
+        }
+
+        protected override void OnPluginCrashed(IWebBrowser browserControl, IBrowser browser, string pluginPath)
+        {
+            try { if (_onDisconnect != null) _onDisconnect("plugin-crash", pluginPath ?? ""); } catch { }
+        }
 
         protected override IResourceRequestHandler GetResourceRequestHandler(IWebBrowser browserControl, IBrowser browser,
             IFrame frame, IRequest request, bool isNavigation, bool isDownload, string requestInitiator, ref bool disableCache)
@@ -209,6 +275,19 @@ namespace DDTDesktop
         IRequestContext _requestContext;
         string _tag = "tab";
         bool _active = true;
+        int _session;                 // 每次重建浏览器 +1；旧浏览器迟到的回调按会话号丢弃
+        bool _gameLoaded;             // Default.aspx 主框架已加载（连接看门狗只在这种状态下判定）
+        bool _disconnectReported;     // 本轮掉线只上报一次，游戏重新加载后才重新武装
+        bool _atLoginPage;            // 主框架已跳到 LOGIN_PATH（ddts.wan.com/index/guide）
+
+        /// <summary>检测到掉线（崩溃/加载失败/看门狗）。回调可能来自任意线程，主窗体负责转到 UI 线程。</summary>
+        public event EventHandler<GameDisconnectedArgs> Disconnected;
+
+        /// <summary>游戏页（Default.aspx）已加载完成</summary>
+        public bool IsGameLoaded { get { return _gameLoaded; } }
+
+        /// <summary>标签当前停在游戏登录页（ddts.wan.com/index/guide）：关标签不必二次确认，刷新=关掉重开</summary>
+        public bool IsAtLoginPage { get { return _atLoginPage; } }
         Panel _splash;                    // 盖住浏览器启动瞬间的白屏（裸 URL 文本页）
         bool _splashHidden;
         bool _turnLatched;      // 本轮"轮到你出手"动画已触发过；标题复位（出现非回合内容）后重新武装
@@ -259,7 +338,8 @@ namespace DDTDesktop
         public bool AutoBury { get { return Turn == TurnBehavior.AutoBury; } }
 
         /// <summary>本标签的独立倍速（1.0~5.0）</summary>
-        public double Speed = 1.0;
+        double _speed = 1.0;
+        public double Speed { get { return _speed; } set { _speed = value; } }
 
         /// <summary>任一账号开了房间托管时为 true：后台标签保持可见并继续渲染，才能截图</summary>
         public static bool KeepRendering;
@@ -670,14 +750,69 @@ namespace DDTDesktop
 
         public void LoadGame(string url)
         {
+            CreateBrowser(url);
+        }
+
+        /// <summary>
+        /// 掉线重连：销毁旧浏览器，用刚登录拿到的新游戏 URL 重建。
+        /// 不能只调 Reload()——游戏 URL 里的 key 是一次性的，重载原地址会停在失效页。
+        /// </summary>
+        public void RestartBrowser(string url)
+        {
+            try
+            {
+                _session++;              // 先作废旧浏览器的所有回调
+                var old = _browser;
+                _browser = null;
+                _dt = null;
+                _gameLoaded = false;
+                _disconnectReported = false;
+                _splashHidden = false;
+                _lastTitle = "";
+                _turnLatched = false;
+                if (old != null)
+                {
+                    try { Controls.Remove(old); } catch { }
+                    try
+                    {
+                        var ib = old.GetBrowser();
+                        if (ib != null) ib.CloseBrowser(true);
+                    }
+                    catch { }
+                    try { old.Dispose(); } catch { }
+                }
+                CreateBrowser(url);
+            }
+            catch { }
+        }
+
+        /// <summary>内部：按 URL 创建浏览器控件并挂事件（首开和重连共用）</summary>
+        void CreateBrowser(string url)
+        {
+            int sid = ++_session;
+            _gameLoaded = false;
+            _disconnectReported = false;
+            _atLoginPage = false;
             // KeepActiveBrowser：吞掉去激活消息，避免 Flash 因失焦变暗/暂停
             _browser = new KeepActiveBrowser(url, _requestContext) { Dock = DockStyle.Fill };
             _browser.LifeSpanHandler = new ExternalPopupHandler();
-            _browser.RequestHandler = new ProbeRequestHandler(_tag);
+            // 会话号校验：旧浏览器在销毁过程中迟到的事件不能把新会话再判成掉线
+            _browser.RequestHandler = new ProbeRequestHandler(_tag, delegate (string kind, string detail)
+            {
+                if (sid == _session) ReportDisconnect(kind, detail);
+            }, delegate (string navUrl, bool userGesture)
+            {
+                if (sid == _session) CheckLeaveGame(navUrl, userGesture);
+            });
+            _browser.LoadHandler = new GameLoadHandler(delegate (string kind, string detail)
+            {
+                if (sid == _session) ReportDisconnect(kind, detail);
+            });
             _browser.JsDialogHandler = new AutoConfirmJsDialogHandler();
             // 浏览器一初始化就补挂一次（FrameLoadEnd 之前也可能已有内部窗口）
             _browser.IsBrowserInitializedChanged += delegate
             {
+                if (sid != _session) return;
                 if (!_browser.IsBrowserInitialized) return;
                 try { NoDeactivate.Hook(Handle); } catch { }
                 ApplyZoom();
@@ -707,6 +842,7 @@ namespace DDTDesktop
             // "轮到我出手" 时标题是否会变。每个标签单独一个文件：Data/title_<tag>.log
             _browser.TitleChanged += delegate (object s2, TitleChangedEventArgs e)
             {
+                if (sid != _session) return;
                 try
                 {
                     string dir = Paths.DataDir;
@@ -753,6 +889,7 @@ namespace DDTDesktop
             // Flash 自动运行（详见 docs/protocol.md）
             _browser.FrameLoadEnd += delegate (object fs, FrameLoadEndEventArgs e)
             {
+                if (sid != _session) return;
                 try
                 {
                     // 变速：告诉引擎"这个标签开始加载游戏页了"，之后新出的插件进程归它
@@ -767,7 +904,12 @@ namespace DDTDesktop
                 {
                     if (e.Frame != null && e.Frame.IsMain && e.Url != null
                         && e.Url.IndexOf("Default.aspx", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
                         HideSplash();
+                        _gameLoaded = true;             // 游戏页真正起来了：看门狗从这里开始武装
+                        _disconnectReported = false;
+                        _atLoginPage = false;
+                    }
                 }
                 catch { }
                 try
@@ -824,20 +966,14 @@ namespace DDTDesktop
             _browser.BringToFront();
 
             // 深色遮罩：盖住标签刚打开时浏览器先渲染的空白页 / 裸 URL 文本页，等游戏页真正加载完再揭开
-            _splash = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(16, 18, 24) };
-            Controls.Add(_splash);
-            _splash.BringToFront();
-
-            // 兜底：8 秒内没等到 Default.aspx 也把遮罩揭开，避免一直黑着
-            var splashTimer = new Timer { Interval = 8000 };
-            splashTimer.Tick += delegate { splashTimer.Stop(); HideSplash(); };
-            splashTimer.Start();
+            ShowSplash();
 
             // Flash 占位符激活：CEF 内部鼠标事件（可信手势）—— 18 秒后程序化左键点击页面中心
             var activationTimer = new Timer { Interval = 18000 };
             int actStep = 0;
             activationTimer.Tick += delegate
             {
+                if (sid != _session) { activationTimer.Stop(); activationTimer.Dispose(); return; }
                 try
                 {
                     var ib = _browser.GetBrowser();
@@ -866,6 +1002,79 @@ namespace DDTDesktop
             if (_splashHidden || _splash == null) return;
             _splashHidden = true;
             try { _splash.Visible = false; _splash.Dispose(); _splash = null; } catch { }
+        }
+
+        /// <summary>显示深色遮罩（首开和重连共用）。重连时先盖住，等新会话加载完再揭开。</summary>
+        void ShowSplash()
+        {
+            try
+            {
+                if (_splash != null) { try { _splash.Dispose(); } catch { } _splash = null; }
+                _splashHidden = false;
+                _splash = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(16, 18, 24) };
+                Controls.Add(_splash);
+                _splash.BringToFront();
+                int sid = _session;
+                var splashTimer = new Timer { Interval = 8000 };
+                splashTimer.Tick += delegate
+                {
+                    splashTimer.Stop();
+                    splashTimer.Dispose();
+                    if (sid == _session) HideSplash();   // 8 秒兜底揭开，避免一直黑着
+                };
+                splashTimer.Start();
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// 主框架离开游戏页。DDTank 的 config.xml 里 LOGIN_PATH = https://ddts.wan.com/index/guide，
+        /// socket 断开后 SWF 会自动跳到这个登录页——页面加载本身不报错，只能从这里判断掉线。
+        /// 带用户手势的（玩家点「退出」）只记录不自动重连，避免和用户操作打架。
+        /// </summary>
+        void CheckLeaveGame(string url, bool userGesture)
+        {
+            if (!_gameLoaded) return;   // 登录/加载阶段本来就会在几个 URL 之间跳
+            string u = url ?? "";
+            if (u.Length == 0) return;
+            if (u.StartsWith("about:", StringComparison.OrdinalIgnoreCase)) return;
+            if (u.IndexOf("chrome-error", StringComparison.OrdinalIgnoreCase) >= 0) return;
+
+            bool leavesGame =
+                u.IndexOf("ddts.wan.com", StringComparison.OrdinalIgnoreCase) >= 0
+                || u.IndexOf("/index/guide", StringComparison.OrdinalIgnoreCase) >= 0
+                || u.IndexOf("ddt.7road.net", StringComparison.OrdinalIgnoreCase) < 0;
+            if (!leavesGame) return;
+
+            _atLoginPage = true;
+            if (userGesture)
+            {
+                Diag.Log("disconnect.log", "tag=" + _tag + " 用户主动离开游戏页 url=" + u);
+                return;
+            }
+            ReportDisconnect("returned-login", u);
+        }
+
+        /// <summary>掉线上报入口：本轮去重 + 记录 + 抛给主窗体（自动重连）</summary>
+        internal void ReportDisconnect(string kind, string detail)
+        {
+            if (_disconnectReported) return;
+            _disconnectReported = true;
+            _gameLoaded = false;   // 掉线后游戏页已不可用，看门狗/重连自行恢复后再置回 true
+            string url = "";
+            try { url = _browser == null ? "" : (_browser.Address ?? ""); } catch { }
+            Diag.Log("disconnect.log", "tag=" + _tag + " kind=" + kind + " detail=" + detail
+                + " speed=" + Speed.ToString("0.0") + " loaded=" + _gameLoaded + " url=" + url);
+
+            var h = Disconnected;
+            if (h == null) return;
+            Action fire = delegate { try { h(this, new GameDisconnectedArgs(kind, detail)); } catch { } };
+            try
+            {
+                if (IsHandleCreated && !IsDisposed) BeginInvoke(fire);
+                else fire();
+            }
+            catch { }
         }
 
         CefSharp.DevTools.DevToolsClient _dt;

@@ -181,6 +181,9 @@ namespace DDTDesktop
             Check(page, "多开时每个标签独立进程（更流畅，内存占用更高，重启生效）", y, _s.TabIsolation,
                 delegate (bool v) { _s.TabIsolation = v; Persist(); });
             y += 34;
+            Check(page, "掉线自动重连（崩溃/断网/睡眠恢复后自动重新登录并重载游戏）", y, _s.AutoReconnect,
+                delegate (bool v) { _s.AutoReconnect = v; Persist(); });
+            y += 34;
 
             Title(page, "缓存", ref y);
             RowLabel(page, "游戏素材/Flash 缓存上限", y);

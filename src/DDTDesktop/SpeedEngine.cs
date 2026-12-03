@@ -165,6 +165,22 @@ namespace DDTDesktop
             catch { }
         }
 
+        /// <summary>
+        /// 该标签当前映射到的所有 Flash 插件进程。一个标签可能对应多个 ppapi 进程
+        /// （页面重建/插件进程切换），连接看门狗按"任一进程有游戏连接"判定在线。
+        /// </summary>
+        public static List<int> PidsOf(GamePanel panel)
+        {
+            var list = new List<int>();
+            if (panel == null) return list;
+            lock (_lock)
+            {
+                foreach (var kv in _panelByPid)
+                    if (ReferenceEquals(kv.Value, panel)) list.Add(kv.Key);
+            }
+            return list;
+        }
+
         static List<int> FindPpapiPids()
         {
             var list = new List<int>();

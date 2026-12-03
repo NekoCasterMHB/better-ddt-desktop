@@ -63,3 +63,5 @@
 "src\DDTDesktop\BossShopPanel.cs"
 "src\DDTDesktop\BossDialogs.cs"
 "src\DDTDesktop\BossRechargeDialog.cs"
+"src\DDTDesktop\Diag.cs"
+"src\DDTDesktop\TcpWatch.cs"
