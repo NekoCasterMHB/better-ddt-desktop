@@ -148,6 +148,7 @@ namespace DDTDesktop
     /// <summary>深色输入框：无系统边框，自己画 1px 暗色边框（聚焦时高亮）</summary>
     public class DarkTextBox : TextBox
     {
+        public bool DrawBorder = true;
         bool _focus;
 
         public DarkTextBox()
@@ -163,7 +164,7 @@ namespace DDTDesktop
         protected override void WndProc(ref Message m)
         {
             base.WndProc(ref m);
-            if (m.Msg == 0x000F /*WM_PAINT*/)
+            if (m.Msg == 0x000F /*WM_PAINT*/ && DrawBorder)
             {
                 try
                 {
@@ -179,6 +180,8 @@ namespace DDTDesktop
     /// <summary>深色下拉框：FlatStyle + 自绘列表项；关闭态用系统绘制但底色/字色已是暗色</summary>
     public class DarkComboBox : ComboBox
     {
+        public bool DrawBorder = true;
+
         public DarkComboBox()
         {
             FlatStyle = FlatStyle.Flat;
@@ -194,7 +197,7 @@ namespace DDTDesktop
             base.WndProc(ref m);
             // 系统绘制的下拉箭头按钮是亮色，FlatStyle/BackColor 都管不到它；
             // WM_PAINT 之后用暗色覆盖右侧按钮区，再自己画箭头。
-            if (m.Msg == 0x000F /*WM_PAINT*/)
+            if (m.Msg == 0x000F /*WM_PAINT*/ && DrawBorder)
             {
                 try
                 {
@@ -205,7 +208,7 @@ namespace DDTDesktop
                         using (var b = new SolidBrush(Theme.Card)) g.FillRectangle(b, r);
                         using (var pen = new Pen(Theme.Border, 1f))
                         {
-                            g.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+                            if (DrawBorder) g.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
                             g.DrawLine(pen, Width - bw, 1, Width - bw, Height - 2);
                         }
                         float cx = Width - bw / 2f, cy = Height / 2f;
@@ -237,6 +240,77 @@ namespace DDTDesktop
                 e.Graphics.DrawString(Items[e.Index].ToString(), e.Font ?? Font, b,
                     new RectangleF(e.Bounds.X + Dpi.S(6), e.Bounds.Y, e.Bounds.Width - Dpi.S(8), e.Bounds.Height),
                     Theme.SfEllipsisCenter);
+        }
+    }
+}
+
+namespace DDTDesktop
+{
+    /// <summary>
+    /// 圆角输入容器：内部放 TextBox / ComboBox，提供 10px 内边距、圆角边框与聚焦高亮。
+    /// 原生 TextBox 不能圆角也不能加 padding，只能用一个自绘壳把它包起来。
+    /// </summary>
+    public class DarkField : Panel
+    {
+        public Control Inner;
+        public Control Accessory;      // 右侧附加控件（如密码眼睛）
+        public int Radius = 9;
+        public int PadX = 12;
+        public int AccessoryW = 36;
+        bool _focus;
+
+        public DarkField(Control inner)
+        {
+            Inner = inner;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                     ControlStyles.UserPaint | ControlStyles.ResizeRedraw |
+                     ControlStyles.SupportsTransparentBackColor, true);
+            BackColor = Color.Transparent;
+            Controls.Add(inner);
+            inner.BackColor = Theme.Card;
+            var tb = inner as DarkTextBox;
+            if (tb != null) tb.DrawBorder = false;
+            var cb = inner as DarkComboBox;
+            if (cb != null) cb.DrawBorder = false;
+            inner.Enter += delegate { _focus = true; Invalidate(); };
+            inner.Leave += delegate { _focus = false; Invalidate(); };
+        }
+
+        public void SetAccessory(Control c, int width)
+        {
+            Accessory = c;
+            if (width > 0) AccessoryW = width;
+            Controls.Add(c);
+            LayoutInner();
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            LayoutInner();
+        }
+
+        void LayoutInner()
+        {
+            if (Inner == null) return;
+            int h = Inner.Height;
+            if (h <= 0 || h > Height - Dpi.S(10)) h = Math.Max(Dpi.S(16), Height - Dpi.S(10));
+            int right = Accessory != null ? AccessoryW : PadX;
+            Inner.SetBounds(PadX, Math.Max(0, (Height - h) / 2),
+                Math.Max(Dpi.S(20), Width - PadX - right), h);
+            if (Accessory != null)
+                Accessory.SetBounds(Width - AccessoryW, Math.Max(0, (Height - Accessory.Height) / 2),
+                    Accessory.Width, Accessory.Height);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            DarkControls.Prepare(g);
+            DarkControls.PaintParent(g, this);
+            var r = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
+            Theme.FillRounded(g, r, Dpi.SF(Radius), Theme.Card);
+            Theme.DrawRounded(g, r, Dpi.SF(Radius), _focus ? Theme.AccentHover : Theme.Border, 1f);
         }
     }
 }

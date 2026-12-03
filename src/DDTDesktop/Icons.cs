@@ -13,7 +13,7 @@ namespace DDTDesktop
         {
             Home, Sound, Mute, Refresh, Close, Settings,
             Minimize, Maximize, Restore, Toolbox, Gamepad, More,
-            Edit, Delete, Eye, EyeOff,
+            Edit, Delete, Eye, EyeOff, Chevron,
         }
 
         static PointF P(float ox, float oy, float s, float x, float y)
@@ -172,6 +172,11 @@ namespace DDTDesktop
                     g.DrawLine(pen, P(ox, oy, s, .30f, .30f), P(ox, oy, s, .35f, .82f));
                     g.DrawLine(pen, P(ox, oy, s, .70f, .30f), P(ox, oy, s, .65f, .82f));
                     g.DrawLine(pen, P(ox, oy, s, .35f, .82f), P(ox, oy, s, .65f, .82f));
+                    break;
+
+                case Kind.Chevron:
+                    g.DrawLine(pen, P(ox, oy, s, .30f, .42f), P(ox, oy, s, .50f, .62f));
+                    g.DrawLine(pen, P(ox, oy, s, .50f, .62f), P(ox, oy, s, .70f, .42f));
                     break;
 
                 case Kind.Eye:

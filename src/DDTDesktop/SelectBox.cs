@@ -1,4 +1,4 @@
-// 与应用整体风格一致的下拉选择框：圆角深色框 + 右侧箭头，
+﻿// 与应用整体风格一致的下拉选择框：圆角深色框 + 右侧箭头，
 // 点击弹出与工具箱菜单同款（Theme.Panel 底、TextMain 字）的下拉菜单。
 // WinForms 原生 ComboBox 的按钮部分由系统绘制，无法做成暗色，所以自绘。
 using System;
@@ -12,6 +12,12 @@ namespace DDTDesktop
     {
         public string[] Items = new string[0];
         public event EventHandler Changed;
+
+        // 嵌进圆角输入框（DarkField）时可关掉自身的底/边框，只画文字和箭头
+        public bool DrawFrame = true;
+        public int Radius = 5;
+        public int PadX = 9;
+        public Font TextFont;
 
         int _sel;
         bool _hot;
@@ -51,22 +57,26 @@ namespace DDTDesktop
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            using (var b = new SolidBrush(Theme.Panel)) g.FillRectangle(b, ClientRectangle);
+            if (DrawFrame)
+            {
+                using (var b = new SolidBrush(Theme.Panel)) g.FillRectangle(b, ClientRectangle);
 
-            var r = new RectangleF(0.5f, 0.5f, Width - 1, Height - 1);
-            Theme.FillRounded(g, r, 5, _hot ? Theme.CardHover : Theme.Card);
-            Theme.DrawRounded(g, r, 5, Theme.Border, 1f);
+                var r = new RectangleF(0.5f, 0.5f, Width - 1, Height - 1);
+                Theme.FillRounded(g, r, Dpi.SF(Radius), _hot ? Theme.CardHover : Theme.Card);
+                Theme.DrawRounded(g, r, Dpi.SF(Radius), Theme.Border, 1f);
+            }
 
             if (Items.Length > 0)
             {
                 using (var b = new SolidBrush(Theme.TextMain))
                     g.DrawString(Items[Math.Max(0, Math.Min(Items.Length - 1, _sel))],
-                        Theme.GetFont("Segoe UI", 8.5F), b, new RectangleF(9, 3, Width - 32, Height - 6), Theme.SfEllipsis);
+                        TextFont ?? Theme.GetFont("Segoe UI", 8.5F), b,
+                        new RectangleF(PadX, 0, Width - PadX - 24, Height), Theme.SfEllipsisCenter);
             }
             // 右侧箭头
             using (var pen = new Pen(Theme.TextDim, 1.4f))
             {
-                float x = Width - 16, y = Height / 2f - 2;
+                float x = Width - 14, y = Height / 2f - 2;
                 g.DrawLine(pen, x - 4, y, x, y + 4);
                 g.DrawLine(pen, x, y + 4, x + 4, y);
             }

@@ -294,6 +294,7 @@ namespace DDTDesktop
         readonly Label _hint = new Label();
         readonly AddCard _addCard = new AddCard();
         readonly DarkTextBox _search = new DarkTextBox();
+        readonly DarkField _searchFrame;
 
         public LoginPanel()
         {
@@ -359,11 +360,13 @@ namespace DDTDesktop
             DarkControls.DarkenScrollbar(_cardsFlow);
             Controls.Add(_cardsFlow);
 
-            // 账号搜索（按账号/备注过滤）
+            // 账号搜索（按账号/备注过滤）：圆角容器 + 内边距
             _search.Font = new Font("Segoe UI", 9.5F);
             _search.TextChanged += delegate { RefreshCards(); };
-            Controls.Add(_search);
-            _search.BringToFront();
+            var searchFrame = new DarkField(_search);
+            _searchFrame = searchFrame;
+            Controls.Add(_searchFrame);
+            _searchFrame.BringToFront();
             try
             {
                 // EM_SETCUEBANNER：输入框内灰色提示（不占用 Text）
@@ -405,8 +408,8 @@ namespace DDTDesktop
             _countLabel.Location = new Point(_wsTitle.Right + Dpi.S(12), Dpi.S(22));
 
             _muteNew.Location = new Point(Math.Max(Dpi.S(24), w - _muteNew.Width - Dpi.S(24)), Dpi.S(16));
-            int searchW = Math.Min(Dpi.S(240), Math.Max(Dpi.S(120), w / 3));
-            _search.SetBounds(Math.Max(Dpi.S(24), w - Dpi.S(24) - searchW), Dpi.S(56), searchW, Dpi.S(28));
+            int searchW = Math.Min(Dpi.S(250), Math.Max(Dpi.S(130), w / 3));
+            _searchFrame.SetBounds(Math.Max(Dpi.S(24), w - Dpi.S(24) - searchW), Dpi.S(54), searchW, Dpi.S(32));
             _chanFlow.SetBounds(Dpi.S(24), Dpi.S(52), Math.Max(Dpi.S(160), w - Dpi.S(48) - searchW - Dpi.S(16)), Dpi.S(40));
             _cardsFlow.SetBounds(Dpi.S(24), Dpi.S(100), Math.Max(Dpi.S(200), w - Dpi.S(48)), Math.Max(Dpi.S(120), h - Dpi.S(100) - footH));
 

@@ -4,6 +4,7 @@
 // 编辑已有账号时直接进第二步，可点「上一步」回去改账号密码并重新检测。
 using System;
 using System.Drawing;
+using System.Collections.Generic;
 using System.Drawing.Drawing2D;
 using System.Threading;
 using System.Windows.Forms;
@@ -15,20 +16,23 @@ namespace DDTDesktop
         // 与原版登录器一致的渠道列表
         static readonly string[] Platforms = { "7road", "7road经典", "4399", "7k7k" };
 
-        readonly ComboBox _platBox = new DarkComboBox();
+        readonly SelectBox _platBox = new SelectBox();
         readonly TextBox _userBox = new DarkTextBox();
         readonly TextBox _passBox = new DarkTextBox();
-        readonly ComboBox _serverBox = new DarkComboBox();
+        readonly DarkTextBox _serverBox = new DarkTextBox();
+        readonly IconGlyphButton _serverPick = new IconGlyphButton { Kind = Icons.Kind.Chevron };
+        readonly List<ServerEntry> _serverList = new List<ServerEntry>();
         readonly TextBox _noteBox = new DarkTextBox();
         readonly IconGlyphButton _passEye = new IconGlyphButton { Kind = Icons.Kind.Eye };
-        readonly Button _checkBtn = new Button();
+        readonly RoundedButton _checkBtn = new RoundedButton { Radius = 8 };
         readonly Label _status = new Label();      // 第一步：检测结果
         readonly Label _errLabel = new Label();    // 第二步：保存校验
         readonly Panel _step1 = new Panel();
         readonly Panel _step2 = new Panel();
-        readonly Button _nextBtn = new Button();   // 第二步：上一步
-        readonly Button _saveBtn = new Button();
+        readonly RoundedButton _nextBtn = new RoundedButton { Radius = 8 };   // 第二步：上一步
+        readonly RoundedButton _saveBtn = new RoundedButton { Radius = 8 };
         readonly Label _stepTip = new Label();
+        readonly IconGlyphButton _closeBtn = new IconGlyphButton { Kind = Icons.Kind.Close };
 
         readonly string _title;
         Account _result;
@@ -55,11 +59,13 @@ namespace DDTDesktop
             var fieldFont = new Font("Segoe UI", 11F);
             foreach (var c in new Control[] { _platBox, _userBox, _passBox, _serverBox, _noteBox })
                 c.Font = fieldFont;
+            _platBox.TextFont = Theme.GetFont("Segoe UI", 11F);
+            _platBox.DrawFrame = false;
+            _platBox.PadX = 0;
+            _platBox.Height = 28;
 
-            _fieldH = Math.Max(_platBox.Height,
-                        Math.Max(_userBox.Height, Math.Max(_passBox.Height, _noteBox.Height))) + 12;
-
-            int step = _fieldH + 10;
+            _fieldH = 38;               // 圆角输入框高度（Dpi.Layout 会整体缩放）
+            int step = _fieldH + 12;
             int footerH = 70;
             int errH = 26;
             ClientSize = new Size(488, FirstRowY + 5 * step + errH + footerH);
@@ -73,8 +79,8 @@ namespace DDTDesktop
             int y = FirstRowY;
 
             AddLabel(_step1, "渠道", y);
-            _platBox.DropDownStyle = ComboBoxStyle.DropDownList;
-            foreach (var p in Platforms) _platBox.Items.Add(p);
+            _platBox.Items = Platforms;
+            _platBox.SelectedIndex = 0;
             PlaceField(_step1, _platBox, y);
             y += step;
 
@@ -84,8 +90,8 @@ namespace DDTDesktop
 
             AddLabel(_step1, "密码", y);
             _passBox.UseSystemPasswordChar = true;
-            PlaceField(_step1, _passBox, y);
-            _passEye.SetBounds(FieldX + FieldW - 30, _passBox.Top + (_passBox.Height - 22) / 2, 24, 22);
+            var passFrame = PlaceField(_step1, _passBox, y);
+            _passEye.SetBounds(0, 0, 24, 24);
             _passEye.FlatStyle = FlatStyle.Flat;
             _passEye.FlatAppearance.BorderSize = 0;
             _passEye.FlatAppearance.MouseOverBackColor = Theme.CardHover;
@@ -93,7 +99,7 @@ namespace DDTDesktop
             _passEye.ForeColor = Theme.TextDim;
             _passEye.Cursor = Cursors.Hand;
             _passEye.Click += delegate { TogglePassword(); };
-            _step1.Controls.Add(_passEye);
+            passFrame.SetAccessory(_passEye, 38);
             _passEye.BringToFront();
             y += step;
 
@@ -115,10 +121,6 @@ namespace DDTDesktop
             _status.Text = "填好账号密码后点左侧按钮，向该渠道真实登录验证一次。";
             _step1.Controls.Add(_status);
 
-            var cancel = MakeButton("取消", Theme.Card, Theme.TextMain, 11F, false);
-            cancel.Location = new Point(ClientSize.Width - 344, ClientSize.Height - 56);
-            cancel.Click += delegate { DialogResult = DialogResult.Cancel; Close(); };
-            _step1.Controls.Add(cancel);
 
             // ---------- 第二步：区服 + 备注 ----------
             _step2.SetBounds(0, 0, ClientSize.Width, ClientSize.Height);
@@ -130,10 +132,14 @@ namespace DDTDesktop
             y = FirstRowY;
 
             AddLabel(_step2, "区服", y);
-            _serverBox.DropDownStyle = ComboBoxStyle.DropDown;   // 可下拉选 1-10 区，也可直接填 ID
-            _serverBox.MaxLength = 20;
-            foreach (var n in Servers.Names) _serverBox.Items.Add(n);
-            PlaceField(_step2, _serverBox, y);
+            _serverBox.MaxLength = 20;   // 可直接填 ID，也可点右侧箭头从列表选
+            _serverPick.Size = new Size(24, 24);
+            _serverPick.BackColor = Theme.Card;
+            _serverPick.ForeColor = Theme.TextDim;
+            _serverPick.Cursor = Cursors.Hand;
+            _serverPick.Click += delegate { ShowServerMenu(); };
+            var srvFrame = PlaceField(_step2, _serverBox, y);
+            srvFrame.SetAccessory(_serverPick, 38);
             y += step;
 
             AddLabel(_step2, "备注", y);
@@ -176,6 +182,17 @@ namespace DDTDesktop
             _step2.Controls.Add(_saveBtn);
             AcceptButton = _saveBtn;
 
+            // 统一的右上角关闭（替代原来的「取消」按钮）
+            _closeBtn.BackColor = Theme.Panel;
+            _closeBtn.ForeColor = Theme.TextDim;
+            _closeBtn.Cursor = Cursors.Hand;
+            _closeBtn.SetBounds(ClientSize.Width - 44, 8, 32, 28);
+            _closeBtn.Click += delegate { DialogResult = DialogResult.Cancel; Close(); };
+            _closeBtn.MouseEnter += delegate { _closeBtn.ForeColor = Theme.Err; };
+            _closeBtn.MouseLeave += delegate { _closeBtn.ForeColor = Theme.TextDim; };
+            Controls.Add(_closeBtn);
+            _closeBtn.BringToFront();
+
             // ---------- 初始值 ----------
             if (existing != null)
             {
@@ -194,7 +211,14 @@ namespace DDTDesktop
                 _serverBox.Text = "1区";
                 ShowStep(1);
             }
+            _closeBtn.BringToFront();
             Dpi.Layout(this, true);   // 非游戏区按系统 DPI 整体放大
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData == Keys.Escape) { DialogResult = DialogResult.Cancel; Close(); return true; }
+            return base.ProcessCmdKey(ref msg, keyData);
         }
 
         void ShowStep(int n)
@@ -214,9 +238,15 @@ namespace DDTDesktop
         }
 
         /// <summary>后台走一次真实登录协议：校验账号密码，成功才放行到第二步</summary>
+        string SelectedPlatform()
+        {
+            int i = _platBox.SelectedIndex;
+            return (i >= 0 && i < _platBox.Items.Length) ? _platBox.Items[i] : "7road";
+        }
+
         void CheckAccount()
         {
-            string platform = _platBox.SelectedItem as string;
+            string platform = SelectedPlatform();
             string user = _userBox.Text.Trim();
             string pass = _passBox.Text;
             if (user == "") { SetStatus("账号不能为空", Theme.Err); return; }
@@ -273,12 +303,12 @@ namespace DDTDesktop
         /// <summary>把真实列表填进下拉框；获取失败就留空，让用户手填 ID（不放假列表）</summary>
         void FillServers(System.Collections.Generic.List<ServerEntry> servers)
         {
-            _serverBox.Items.Clear();
+            _serverList.Clear();
             if (servers != null && servers.Count > 0)
             {
-                foreach (var s in servers) _serverBox.Items.Add(s);
+                _serverList.AddRange(servers);
                 _stepTip.Text = "列表来自官方服列表页（ddt.wan.com），默认选最新服；也可直接填服务器 ID。";
-                _serverBox.SelectedIndex = 0;
+                _serverBox.Text = servers[0].Title;
             }
             else
             {
@@ -286,6 +316,25 @@ namespace DDTDesktop
                 _stepTip.Text = "获取服务器列表失败（" + ServerList.LastError +
                                 "）。仍可手动填写服务器 ID，例如 100001。";
             }
+        }
+
+        void ShowServerMenu()
+        {
+            if (_serverList.Count == 0) return;
+            var menu = new ContextMenuStrip { ShowImageMargin = false, BackColor = Theme.Panel };
+            menu.Renderer = new ToolStripProfessionalRenderer(new DarkMenuColorTable());
+            foreach (var srv in _serverList)
+            {
+                var entry = srv;
+                var it = new ToolStripMenuItem(entry.Title)
+                {
+                    ForeColor = Theme.TextMain,
+                    BackColor = Theme.Panel,
+                };
+                it.Click += delegate { _serverBox.Text = entry.Title; };
+                menu.Items.Add(it);
+            }
+            menu.Show(_serverPick, new Point(0, _serverPick.Height + 2));
         }
 
         void SetStatus(string text, Color color)
@@ -324,11 +373,12 @@ namespace DDTDesktop
         }
 
         /// <summary>控件按自身实际高度在行内垂直居中（DPI 感知下高度由字体决定）</summary>
-        void PlaceField(Control parent, Control c, int y)
+        DarkField PlaceField(Control parent, Control c, int y)
         {
-            int top = y + Math.Max(0, (_fieldH - c.Height) / 2);
-            c.SetBounds(FieldX, top, FieldW, c.Height);
-            parent.Controls.Add(c);
+            var f = new DarkField(c);
+            f.SetBounds(FieldX, y, FieldW, _fieldH);
+            parent.Controls.Add(f);
+            return f;
         }
 
         void TogglePassword()
@@ -347,12 +397,18 @@ namespace DDTDesktop
             if (pass == "") { _errLabel.Text = "密码不能为空"; return; }
             if (string.IsNullOrWhiteSpace(_serverBox.Text)) { _errLabel.Text = "请选择或填写区服"; return; }
 
-            var picked = _serverBox.SelectedItem as ServerEntry;
-            string serverId = picked != null ? picked.Id : Servers.ParseId(_serverBox.Text);
+            string serverText = _serverBox.Text.Trim();
+            ServerEntry picked = null;
+            for (int i = 0; i < _serverList.Count; i++)
+            {
+                if (_serverList[i].Title == serverText || _serverList[i].Name == serverText)
+                { picked = _serverList[i]; break; }
+            }
+            string serverId = picked != null ? picked.Id : Servers.ParseId(serverText);
 
             var a = new Account
             {
-                Platform = (string)_platBox.SelectedItem,
+                Platform = SelectedPlatform(),
                 User = user,
                 ServerId = serverId,
                 Note = _noteBox.Text.Trim(),
