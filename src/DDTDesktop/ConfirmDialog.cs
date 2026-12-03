@@ -31,7 +31,7 @@ namespace DDTDesktop
                 FlatStyle = FlatStyle.Flat,
                 BackColor = Theme.Accent,
                 ForeColor = Color.White,
-                Font = new Font("Segoe UI", 10F, FontStyle.Bold),
+                Font = Theme.UiFont("Segoe UI", 10F, FontStyle.Bold),
                 Cursor = Cursors.Hand,
             };
             ok.FlatAppearance.BorderSize = 0;
@@ -45,7 +45,7 @@ namespace DDTDesktop
                 FlatStyle = FlatStyle.Flat,
                 BackColor = Theme.Card,
                 ForeColor = Theme.TextMain,
-                Font = new Font("Segoe UI", 10F),
+                Font = Theme.UiFont("Segoe UI", 10F),
                 Cursor = Cursors.Hand,
             };
             cancel.FlatAppearance.BorderSize = 0;

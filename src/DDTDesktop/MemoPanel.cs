@@ -74,14 +74,14 @@ namespace DDTDesktop
             {
                 Text = "备忘录",
                 ForeColor = Theme.TextMain,
-                Font = new Font("Segoe UI", 10F, FontStyle.Bold),
+                Font = Theme.UiFont("Segoe UI", 10F, FontStyle.Bold),
                 Location = new Point(Dpi.S(14), Dpi.S(11)),
                 AutoSize = true,
             };
             Controls.Add(title);
 
             _editBtn.Text = "编辑";
-            _editBtn.Font = new Font("Segoe UI", 9F);
+            _editBtn.Font = Theme.UiFont("Segoe UI", 9F);
             _editBtn.Size = new Size(Dpi.S(56), Dpi.S(26));
             _editBtn.ForeColor = Theme.TextMain;
             _editBtn.BackColor = Theme.Card;
@@ -103,7 +103,7 @@ namespace DDTDesktop
             _box.BorderStyle = BorderStyle.None;
             _box.BackColor = Theme.Panel;
             _box.ForeColor = Theme.TextMain;
-            _box.Font = new Font("Microsoft YaHei UI", 9.5F);
+            _box.Font = Theme.UiFont("Microsoft YaHei UI", 9.5F);
             _box.ScrollBars = ScrollBars.None;   // 用自绘窄滚动条
             _box.WordWrap = true;
             _box.ReadOnly = true;

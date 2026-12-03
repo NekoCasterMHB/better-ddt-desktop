@@ -61,7 +61,7 @@ namespace DDTDesktop
 
             _desc.Text = "仅支持支付宝。付款后系统自动核验并到账，只充值到当前登录账号。";
             _desc.ForeColor = Theme.TextDim;
-            _desc.Font = new Font("Segoe UI", 9F);
+            _desc.Font = Theme.UiFont("Segoe UI", 9F);
             _desc.SetBounds(20, 50, ClientSize.Width - 40, 20);
             Controls.Add(_desc);
 
@@ -73,13 +73,13 @@ namespace DDTDesktop
 
             _price.Text = "应付金额：—";
             _price.ForeColor = Theme.TextMain;
-            _price.Font = new Font("Segoe UI", 10F, FontStyle.Bold);
+            _price.Font = Theme.UiFont("Segoe UI", 10F, FontStyle.Bold);
             _price.SetBounds(20, 164, 300, 22);
             Controls.Add(_price);
 
             _status.Text = "正在读取充值商品…";
             _status.ForeColor = Theme.TextDim;
-            _status.Font = new Font("Segoe UI", 8.5F);
+            _status.Font = Theme.UiFont("Segoe UI", 8.5F);
             _status.SetBounds(20, 192, ClientSize.Width - 40, 18);
             Controls.Add(_status);
 
@@ -88,7 +88,7 @@ namespace DDTDesktop
             _pay.FlatStyle = FlatStyle.Flat;
             _pay.BackColor = Color.FromArgb(190, 62, 62);
             _pay.ForeColor = Color.White;
-            _pay.Font = new Font("Segoe UI", 10F, FontStyle.Bold);
+            _pay.Font = Theme.UiFont("Segoe UI", 10F, FontStyle.Bold);
             _pay.Cursor = Cursors.Hand;
             _pay.FlatAppearance.BorderSize = 0;
             _pay.Enabled = false;
@@ -97,7 +97,7 @@ namespace DDTDesktop
 
             _tip.Text = "付款完成后会自动到账；也可以关掉本窗口稍后看余额。";
             _tip.ForeColor = Theme.TextDim;
-            _tip.Font = new Font("Segoe UI", 8.5F);
+            _tip.Font = Theme.UiFont("Segoe UI", 8.5F);
             _tip.SetBounds(20, 276, ClientSize.Width - 40, 18);
             Controls.Add(_tip);
 
@@ -203,7 +203,7 @@ namespace DDTDesktop
                     FlatStyle = FlatStyle.Flat,
                     BackColor = Theme.Card,
                     ForeColor = Theme.TextMain,
-                    Font = new Font("Segoe UI", 9F),
+                    Font = Theme.UiFont("Segoe UI", 9F),
                     Cursor = Cursors.Hand,
                     Tag = p,
                 };
@@ -517,7 +517,7 @@ namespace DDTDesktop
             base.OnPaint(e);
             var g = e.Graphics;
             using (var b = new SolidBrush(Theme.TextMain))
-                g.DrawString("积分充值", new Font("Segoe UI", 11.5F, FontStyle.Bold), b, 22, 14);
+                g.DrawString("积分充值", Theme.UiFont("Segoe UI", 11.5F, FontStyle.Bold), b, 22, 14);
             using (var b = new SolidBrush(Color.FromArgb(190, 62, 62)))
                 g.FillRectangle(b, 0, 0, 4, Height);
             using (var pen = new Pen(Theme.Border, 1))

@@ -56,7 +56,7 @@ namespace DDTDesktop
             KeyPreview = true;
             DoubleBuffered = true;
 
-            var fieldFont = new Font("Segoe UI", 11F);
+            var fieldFont = Theme.UiFont("Segoe UI", 11F);
             foreach (var c in new Control[] { _platBox, _userBox, _passBox, _serverBox, _noteBox })
                 c.Font = fieldFont;
             _platBox.TextFont = Theme.GetFont("Segoe UI", 11F);
@@ -110,14 +110,14 @@ namespace DDTDesktop
             _checkBtn.FlatAppearance.BorderSize = 0;
             _checkBtn.BackColor = Theme.Accent;
             _checkBtn.ForeColor = Color.White;
-            _checkBtn.Font = new Font("Segoe UI", 10.5F, FontStyle.Bold);
+            _checkBtn.Font = Theme.UiFont("Segoe UI", 10.5F, FontStyle.Bold);
             _checkBtn.Cursor = Cursors.Hand;
             _checkBtn.Click += delegate { CheckAccount(); };
             _step1.Controls.Add(_checkBtn);
 
             _status.SetBounds(LabelX, y + 42, FieldX + FieldW - LabelX, 48);
             _status.ForeColor = Theme.TextDim;
-            _status.Font = new Font("Segoe UI", 9.5F);
+            _status.Font = Theme.UiFont("Segoe UI", 9.5F);
             _status.Text = "填好账号密码后点左侧按钮，向该渠道真实登录验证一次。";
             _step1.Controls.Add(_status);
 
@@ -148,13 +148,13 @@ namespace DDTDesktop
 
             _stepTip.SetBounds(LabelX, y + _fieldH + 14, FieldX + FieldW - LabelX, 44);
             _stepTip.ForeColor = Theme.TextDim;
-            _stepTip.Font = new Font("Segoe UI", 9F);
+            _stepTip.Font = Theme.UiFont("Segoe UI", 9F);
             _stepTip.Text = "区服可选下拉里的 1-10 区，也可直接填服务器 ID（如 100001）。";
             _step2.Controls.Add(_stepTip);
 
             _errLabel.SetBounds(LabelX, y + _fieldH + 56, FieldX + FieldW - LabelX, errH);
             _errLabel.ForeColor = Theme.Err;
-            _errLabel.Font = new Font("Segoe UI", 10F);
+            _errLabel.Font = Theme.UiFont("Segoe UI", 10F);
             _step2.Controls.Add(_errLabel);
 
             _nextBtn.Text = "上一步";
@@ -164,7 +164,7 @@ namespace DDTDesktop
             _nextBtn.FlatAppearance.BorderSize = 0;
             _nextBtn.BackColor = Theme.Card;
             _nextBtn.ForeColor = Theme.TextMain;
-            _nextBtn.Font = new Font("Segoe UI", 11F);
+            _nextBtn.Font = Theme.UiFont("Segoe UI", 11F);
             _nextBtn.Cursor = Cursors.Hand;
             _nextBtn.Click += delegate { ShowStep(1); };
             _step2.Controls.Add(_nextBtn);
@@ -176,7 +176,7 @@ namespace DDTDesktop
             _saveBtn.FlatAppearance.BorderSize = 0;
             _saveBtn.BackColor = Theme.Accent;
             _saveBtn.ForeColor = Color.White;
-            _saveBtn.Font = new Font("Segoe UI", 11F, FontStyle.Bold);
+            _saveBtn.Font = Theme.UiFont("Segoe UI", 11F, FontStyle.Bold);
             _saveBtn.Cursor = Cursors.Hand;
             _saveBtn.Click += delegate { Save(); };
             _step2.Controls.Add(_saveBtn);
@@ -352,7 +352,7 @@ namespace DDTDesktop
                 FlatStyle = FlatStyle.Flat,
                 BackColor = back,
                 ForeColor = fore,
-                Font = new Font("Segoe UI", size, bold ? FontStyle.Bold : FontStyle.Regular),
+                Font = Theme.UiFont("Segoe UI", size, bold ? FontStyle.Bold : FontStyle.Regular),
                 Cursor = Cursors.Hand,
             };
             b.FlatAppearance.BorderSize = 0;
@@ -366,7 +366,7 @@ namespace DDTDesktop
                 Text = text,
                 AutoSize = true,
                 ForeColor = Theme.TextDim,
-                Font = new Font("Segoe UI", 11F),
+                Font = Theme.UiFont("Segoe UI", 11F),
             };
             l.Location = new Point(LabelX, y + Math.Max(0, (_fieldH - l.Height) / 2));
             parent.Controls.Add(l);

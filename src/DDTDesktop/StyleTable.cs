@@ -35,7 +35,7 @@ namespace DDTDesktop
 
             _custom.MaxLength = 3;
             _custom.TextAlign = HorizontalAlignment.Center;
-            _custom.Font = new Font("Segoe UI", 8.5F);
+            _custom.Font = Theme.UiFont("Segoe UI", 8.5F);
             _custom.BackColor = Theme.Card;
             _custom.ForeColor = Theme.TextMain;
             _custom.KeyPress += delegate (object s2, KeyPressEventArgs e)
@@ -119,7 +119,7 @@ namespace DDTDesktop
             using (var b = new SolidBrush(Theme.Panel)) g.FillRectangle(b, 0, 0, Width, Height);
 
             using (var b = new SolidBrush(Theme.TextDim))
-            using (var f = new Font("Microsoft YaHei UI", 7.5F))
+            using (var f = Theme.UiFont("Microsoft YaHei UI", 7.5F))
             {
                 g.DrawString("打法", f, b, 8, 3);
                 var mid = Theme.SfCenter;
@@ -140,7 +140,7 @@ namespace DDTDesktop
                 using (var b = new SolidBrush(Color.FromArgb(70, Theme.Accent)))
                     g.FillRectangle(b, 2, cy, Width - 4, RowH);
             using (var b = new SolidBrush(csel ? Color.White : Theme.TextMain))
-            using (var f = new Font("Microsoft YaHei UI", 8F))
+            using (var f = Theme.UiFont("Microsoft YaHei UI", 8F))
             {
                 g.DrawString(CustomName, f, b, 8, cy + 2);
                 string ptxt = (Powers.Length > Styles.Length && Powers[Styles.Length] > 0)
@@ -158,7 +158,7 @@ namespace DDTDesktop
 
             Color fg = sel ? Color.White : Theme.TextMain;
             using (var b = new SolidBrush(fg))
-            using (var f = new Font("Microsoft YaHei UI", 8F))
+            using (var f = Theme.UiFont("Microsoft YaHei UI", 8F))
             {
                 g.DrawString(name, f, b, 8, y + 2);
 

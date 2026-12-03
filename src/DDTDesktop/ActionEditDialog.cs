@@ -32,7 +32,7 @@ namespace DDTDesktop
             {
                 Text = TypeName(a.Type),
                 ForeColor = Theme.TextDim,
-                Font = new Font("Segoe UI", 9F),
+                Font = Theme.UiFont("Segoe UI", 9F),
                 Location = new Point(22, 40),
                 AutoSize = true,
             };
@@ -78,7 +78,7 @@ namespace DDTDesktop
                 FlatStyle = FlatStyle.Flat,
                 BackColor = Theme.Accent,
                 ForeColor = Color.White,
-                Font = new Font("Segoe UI", 10F, FontStyle.Bold),
+                Font = Theme.UiFont("Segoe UI", 10F, FontStyle.Bold),
                 Cursor = Cursors.Hand,
             };
             ok.FlatAppearance.BorderSize = 0;
@@ -92,7 +92,7 @@ namespace DDTDesktop
                 FlatStyle = FlatStyle.Flat,
                 BackColor = Theme.Card,
                 ForeColor = Theme.TextMain,
-                Font = new Font("Segoe UI", 10F),
+                Font = Theme.UiFont("Segoe UI", 10F),
                 Cursor = Cursors.Hand,
             };
             cancel.FlatAppearance.BorderSize = 0;
@@ -125,7 +125,7 @@ namespace DDTDesktop
             {
                 Text = label,
                 ForeColor = Theme.TextDim,
-                Font = new Font("Segoe UI", 9F),
+                Font = Theme.UiFont("Segoe UI", 9F),
                 Location = new Point(22, y),
                 AutoSize = true,
             };
@@ -135,7 +135,7 @@ namespace DDTDesktop
                 Text = value,
                 Location = new Point(22, y + 20),
                 Size = new Size(ClientSize.Width - 44, 26),
-                Font = new Font("Segoe UI", 10F),
+                Font = Theme.UiFont("Segoe UI", 10F),
                 BackColor = Theme.Card,
                 ForeColor = Theme.TextMain,
             };
@@ -150,7 +150,7 @@ namespace DDTDesktop
             {
                 Text = label,
                 ForeColor = Theme.TextDim,
-                Font = new Font("Segoe UI", 9F),
+                Font = Theme.UiFont("Segoe UI", 9F),
                 Location = new Point(22, y),
                 AutoSize = true,
             };
@@ -159,7 +159,7 @@ namespace DDTDesktop
             {
                 Location = new Point(22, y + 20),
                 Size = new Size(ClientSize.Width - 44, 26),
-                Font = new Font("Segoe UI", 9F),
+                Font = Theme.UiFont("Segoe UI", 9F),
             };
             if (value == "up" || value == "down")
             {
@@ -182,7 +182,7 @@ namespace DDTDesktop
             {
                 Text = text,
                 ForeColor = Theme.TextMain,
-                Font = new Font("Segoe UI", 9F),
+                Font = Theme.UiFont("Segoe UI", 9F),
                 Location = new Point(x, y),
                 AutoSize = true,
                 Checked = value,
@@ -301,7 +301,7 @@ namespace DDTDesktop
                 Text = value ?? "",
                 Location = new Point(20, 46),
                 Size = new Size(ClientSize.Width - 40, 26),
-                Font = new Font("Segoe UI", 10F),
+                Font = Theme.UiFont("Segoe UI", 10F),
                 BackColor = Theme.Card,
                 ForeColor = Theme.TextMain,
             };
@@ -316,7 +316,7 @@ namespace DDTDesktop
                 FlatStyle = FlatStyle.Flat,
                 BackColor = Theme.Accent,
                 ForeColor = Color.White,
-                Font = new Font("Segoe UI", 10F),
+                Font = Theme.UiFont("Segoe UI", 10F),
                 Cursor = Cursors.Hand,
             };
             ok.FlatAppearance.BorderSize = 0;
@@ -330,7 +330,7 @@ namespace DDTDesktop
                 FlatStyle = FlatStyle.Flat,
                 BackColor = Theme.Card,
                 ForeColor = Theme.TextMain,
-                Font = new Font("Segoe UI", 10F),
+                Font = Theme.UiFont("Segoe UI", 10F),
                 Cursor = Cursors.Hand,
             };
             cancel.FlatAppearance.BorderSize = 0;

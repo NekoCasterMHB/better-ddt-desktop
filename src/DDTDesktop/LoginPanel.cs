@@ -305,14 +305,14 @@ namespace DDTDesktop
             Controls.Add(_wsIcon);
 
             _wsTitle.Text = "账号列表";
-            _wsTitle.Font = new Font("Segoe UI", 14F, FontStyle.Bold);
+            _wsTitle.Font = Theme.UiFont("Segoe UI", 14F, FontStyle.Bold);
             _wsTitle.ForeColor = Theme.TextMain;
             _wsTitle.AutoSize = true;
             Controls.Add(_wsTitle);
 
             _muteNew.Text = "关闭声音（新标签默认静音）";
             _muteNew.ForeColor = Theme.TextDim;
-            _muteNew.Font = new Font("Microsoft YaHei UI", 8.5F);
+            _muteNew.Font = Theme.UiFont("Microsoft YaHei UI", 8.5F);
             _muteNew.AutoSize = true;
             _muteNew.Cursor = Cursors.Hand;
             _muteNew.Checked = Settings.Current.MuteNewTabs;
@@ -324,7 +324,7 @@ namespace DDTDesktop
             Controls.Add(_muteNew);
 
             _countLabel.ForeColor = Theme.TextDim;
-            _countLabel.Font = new Font("Segoe UI", 9F);
+            _countLabel.Font = Theme.UiFont("Segoe UI", 9F);
             _countLabel.AutoSize = true;
             Controls.Add(_countLabel);
 
@@ -336,7 +336,7 @@ namespace DDTDesktop
             {
                 var b = new FilterButton(chans[i])
                 {
-                    Font = new Font("Segoe UI", 9.5F),
+                    Font = Theme.UiFont("Segoe UI", 9.5F),
                     Margin = new Padding(0, 0, 8, 0),
                     Checked = chans[i] == _channel,
                 };
@@ -361,7 +361,7 @@ namespace DDTDesktop
             Controls.Add(_cardsFlow);
 
             // 账号搜索（按账号/备注过滤）：圆角容器 + 内边距
-            _search.Font = new Font("Segoe UI", 9.5F);
+            _search.Font = Theme.UiFont("Segoe UI", 9.5F);
             _search.TextChanged += delegate { RefreshCards(); };
             var searchFrame = new DarkField(_search);
             _searchFrame = searchFrame;
@@ -374,13 +374,13 @@ namespace DDTDesktop
             }
             catch { }
 
-            _status.Font = new Font("Segoe UI", 9.5F);
+            _status.Font = Theme.UiFont("Segoe UI", 9.5F);
             _status.ForeColor = Theme.Ok;
             Controls.Add(_status);
 
             _hint.Text = "双击卡片登录 · ⋯ 或右键编辑/删除";
             _hint.ForeColor = Theme.TextDim;
-            _hint.Font = new Font("Segoe UI", 8.5F);
+            _hint.Font = Theme.UiFont("Segoe UI", 8.5F);
             _hint.TextAlign = ContentAlignment.MiddleLeft;
             _hint.AutoSize = true;
             Controls.Add(_hint);
@@ -536,7 +536,7 @@ namespace DDTDesktop
             menu.BackColor = Theme.Panel;
             menu.ForeColor = Theme.TextMain;
             menu.ShowImageMargin = false;
-            menu.Font = new Font("Segoe UI", 10F);
+            menu.Font = Theme.UiFont("Segoe UI", 10F);
             menu.Renderer = new ToolStripProfessionalRenderer(new DarkMenuColorTable());
 
             var edit = new ToolStripMenuItem("编辑");

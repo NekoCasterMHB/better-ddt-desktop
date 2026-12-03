@@ -28,14 +28,28 @@ namespace DDTDesktop
 
         public static Font GetFont(string family, float size, FontStyle style = FontStyle.Regular)
         {
-            string key = family + "|" + size.ToString("0.###") + "|" + (int)style;
+            // PerMonitorV2 下字体按显示器 DPI 原生放大；只有调试强制缩放时才手动乘系数。
+            float px = size;
+            if (Dpi.DebugScale > 1f) px = size * Dpi.DebugScale;
+            string key = family + "|" + px.ToString("0.###") + "|" + (int)style;
             Font f;
             if (!_fonts.TryGetValue(key, out f))
             {
-                f = new Font(family, size, style);
+                f = new Font(family, px, style);
                 _fonts[key] = f;
             }
             return f;
+        }
+
+        /// <summary>
+        /// 用来替换散落的 new Font(...)：按 DPI 缩放字号，但每次都返回新实例。
+        /// 原有代码里有 using/Dispose 字体的地方，若返回缓存实例会把全局字体释放掉。
+        /// </summary>
+        public static Font UiFont(string family, float size, FontStyle style = FontStyle.Regular)
+        {
+            float px = size;
+            if (Dpi.DebugScale > 1f) px = size * Dpi.DebugScale;
+            return new Font(family, px, style);
         }
 
         public static readonly StringFormat SfEllipsis = new StringFormat
@@ -168,9 +182,11 @@ namespace DDTDesktop
             Color bg = Enabled ? (_hot && !hover.IsEmpty ? hover : BackColor) : Theme.Card;
             Theme.FillRounded(g, new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), Dpi.SF(Radius), bg);
 
-            TextRenderer.DrawText(g, Text, Font, ClientRectangle,
+            var tr = new Rectangle(Dpi.S(6), 0, Math.Max(1, Width - Dpi.S(12)), Height);
+            TextRenderer.DrawText(g, Text, Font, tr,
                 Enabled ? ForeColor : Theme.TextDim,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
+                TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
         }
     }
 

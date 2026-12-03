@@ -138,7 +138,7 @@ namespace DDTDesktop
                 b2.FlatAppearance.BorderSize = 0;
                 b2.BackColor = Theme.Card;
                 b2.ForeColor = Theme.TextMain;
-                b2.Font = new Font("Microsoft YaHei UI", 8.5F);
+                b2.Font = Theme.UiFont("Microsoft YaHei UI", 8.5F);
                 b2.Cursor = Cursors.Hand;
                 b2.Margin = new Padding(1);
             }
@@ -155,7 +155,7 @@ namespace DDTDesktop
             _customBtn.FlatAppearance.BorderSize = 0;
             _customBtn.BackColor = Theme.Card;
             _customBtn.ForeColor = Theme.TextMain;
-            _customBtn.Font = new Font("Microsoft YaHei UI", 8F);
+            _customBtn.Font = Theme.UiFont("Microsoft YaHei UI", 8F);
             _customBtn.Cursor = Cursors.Hand;
             _customBtn.Margin = new Padding(1);
             _customBtn.Click += delegate
@@ -173,13 +173,13 @@ namespace DDTDesktop
             _body.Controls.Add(_wind);
 
             _step.ForeColor = Theme.TextDim;
-            _step.Font = new Font("Microsoft YaHei UI", 8F);
+            _step.Font = Theme.UiFont("Microsoft YaHei UI", 8F);
             _step.AutoSize = false;
             _step.Text = "第 1 步：点「获取小地图」";
             _body.Controls.Add(_step);
 
             _dist.ForeColor = Theme.TextMain;
-            _dist.Font = new Font("Microsoft YaHei UI", 9.5F, FontStyle.Bold);
+            _dist.Font = Theme.UiFont("Microsoft YaHei UI", 9.5F, FontStyle.Bold);
             _dist.AutoSize = false;
             _dist.Text = "屏距 — · 高差 —";
             _body.Controls.Add(_dist);
@@ -191,7 +191,7 @@ namespace DDTDesktop
             // 点击风力表某一行 → 用该行力度直接代打（读「力度帮打」面板的校准值）
             _tapFire.Text = "点击表格行直接代打";
             _tapFire.ForeColor = Theme.TextDim;
-            _tapFire.Font = new Font("Microsoft YaHei UI", 8F);
+            _tapFire.Font = Theme.UiFont("Microsoft YaHei UI", 8F);
             _tapFire.BackColor = Color.Transparent;
             _tapFire.AutoSize = false;
             _tapFire.Checked = Settings.Current.CalcTapFire;
@@ -210,13 +210,13 @@ namespace DDTDesktop
             _body.Controls.Add(_windTable);
 
             _advice.ForeColor = Theme.AccentHover;
-            _advice.Font = new Font("Segoe UI", 11.5F, FontStyle.Bold);
+            _advice.Font = Theme.UiFont("Segoe UI", 11.5F, FontStyle.Bold);
             _advice.AutoSize = false;
             _advice.Text = "角度 — · 力度 —";
             _body.Controls.Add(_advice);
 
             _detail.ForeColor = Theme.TextDim;
-            _detail.Font = new Font("Microsoft YaHei UI", 7.5F);
+            _detail.Font = Theme.UiFont("Microsoft YaHei UI", 7.5F);
             _detail.AutoSize = false;
             _body.Controls.Add(_detail);
         }
@@ -407,7 +407,7 @@ namespace DDTDesktop
             {
                 _meFlow.Controls.Clear();
                 var hint = new Label { Text = "先选「我是红队 / 蓝队」", ForeColor = Theme.TextDim,
-                    Font = new Font("Microsoft YaHei UI", 8F), AutoSize = true };
+                    Font = Theme.UiFont("Microsoft YaHei UI", 8F), AutoSize = true };
                 _meFlow.Controls.Add(hint);
                 FillFlow(_foeRed, _map.RedDots, 0, false, _selTargetTeam == 0 ? _selTargetIdx : -1);
                 FillFlow(_foeBlue, _map.BlueDots, 1, false, _selTargetTeam == 1 ? _selTargetIdx : -1);
@@ -485,7 +485,7 @@ namespace DDTDesktop
                     Tag = pt,
                     Size = new Size(selected ? 46 : 36, 20),
                     FlatStyle = FlatStyle.Flat,
-                    Font = new Font("Microsoft YaHei UI", 8F),
+                    Font = Theme.UiFont("Microsoft YaHei UI", 8F),
                     Cursor = Cursors.Hand,
                     Margin = new Padding(1),
                     BackColor = selected ? Theme.Accent : dotColor,
@@ -547,7 +547,7 @@ namespace DDTDesktop
         {
             l.Text = text;
             l.ForeColor = Theme.TextDim;
-            l.Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Bold);
+            l.Font = Theme.UiFont("Microsoft YaHei UI", 9F, FontStyle.Bold);
             l.AutoSize = false;
             l.TextAlign = ContentAlignment.MiddleLeft;
         }

@@ -60,6 +60,7 @@ namespace DDTDesktop
                      ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor, true);
             BackColor = Color.Transparent;
             ForeColor = Theme.TextMain;
+            Font = Theme.UiFont("Microsoft YaHei UI", 9F);
             Cursor = Cursors.Hand;
             MouseEnter += delegate { _hot = true; Invalidate(); };
             MouseLeave += delegate { _hot = false; Invalidate(); };
@@ -109,6 +110,7 @@ namespace DDTDesktop
                      ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor, true);
             BackColor = Color.Transparent;
             ForeColor = Theme.TextMain;
+            Font = Theme.UiFont("Microsoft YaHei UI", 9F);
             Cursor = Cursors.Hand;
             MouseEnter += delegate { _hot = true; Invalidate(); };
             MouseLeave += delegate { _hot = false; Invalidate(); };

@@ -50,8 +50,8 @@ namespace DDTDesktop
         {
             var g = e.Graphics;
             using (var b = new SolidBrush(Theme.Panel)) g.FillRectangle(b, ClientRectangle);
-            using (var font = new Font("Segoe UI", 8.5F))
-            using (var fontB = new Font("Segoe UI", 8.5F, FontStyle.Bold))
+            using (var font = Theme.UiFont("Segoe UI", 8.5F))
+            using (var fontB = Theme.UiFont("Segoe UI", 8.5F, FontStyle.Bold))
             {
                 int halfW = (Width - 12) / 2;
                 int bx0 = 4, bx1 = 4 + halfW + 8;      // 两列的起点

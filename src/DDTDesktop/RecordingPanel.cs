@@ -118,7 +118,7 @@ namespace DDTDesktop
 
             _cardsTitle.Text = "操作录制";
             _cardsTitle.ForeColor = Theme.TextMain;
-            _cardsTitle.Font = new Font("Segoe UI", 10F, FontStyle.Bold);
+            _cardsTitle.Font = Theme.UiFont("Segoe UI", 10F, FontStyle.Bold);
             _cardsTitle.AutoSize = true;
             _cardsPage.Controls.Add(_cardsTitle);
 
@@ -127,7 +127,7 @@ namespace DDTDesktop
             _cardsPage.Controls.Add(_newRecBtn);
 
             _cardsStatus.ForeColor = Theme.TextDim;
-            _cardsStatus.Font = new Font("Segoe UI", 8.5F);
+            _cardsStatus.Font = Theme.UiFont("Segoe UI", 8.5F);
             _cardsPage.Controls.Add(_cardsStatus);
 
             _cardsHost.BackColor = Theme.Panel;
@@ -234,7 +234,7 @@ namespace DDTDesktop
             _editPage.Controls.Add(_backBtn);
 
             _nameLabel.ForeColor = Theme.TextMain;
-            _nameLabel.Font = new Font("Segoe UI", 9.5F, FontStyle.Bold);
+            _nameLabel.Font = Theme.UiFont("Segoe UI", 9.5F, FontStyle.Bold);
             _nameLabel.TextAlign = ContentAlignment.MiddleLeft;
             _editPage.Controls.Add(_nameLabel);
 
@@ -242,7 +242,7 @@ namespace DDTDesktop
             _editPage.Controls.Add(_actionBtn);
 
             _status.ForeColor = Theme.TextDim;
-            _status.Font = new Font("Segoe UI", 8.5F);
+            _status.Font = Theme.UiFont("Segoe UI", 8.5F);
             _editPage.Controls.Add(_status);
 
             _list.BackColor = Theme.Panel;
@@ -253,7 +253,7 @@ namespace DDTDesktop
 
             _empty.Text = "这个脚本还没有动作词条";
             _empty.ForeColor = Theme.TextDim;
-            _empty.Font = new Font("Segoe UI", 9F);
+            _empty.Font = Theme.UiFont("Segoe UI", 9F);
             _empty.TextAlign = ContentAlignment.MiddleCenter;
             _empty.Visible = false;
             _editPage.Controls.Add(_empty);
@@ -617,7 +617,7 @@ namespace DDTDesktop
             b.FlatStyle = FlatStyle.Flat;
             b.BackColor = Theme.Card;
             b.ForeColor = Theme.TextMain;
-            b.Font = new Font("Segoe UI", 8.5F);
+            b.Font = Theme.UiFont("Segoe UI", 8.5F);
             b.Cursor = Cursors.Hand;
             b.FlatAppearance.BorderSize = 0;
             b.Click += click;
@@ -698,7 +698,7 @@ namespace DDTDesktop
 
             static void StyleBox(TextBox tb)
             {
-                tb.Font = new Font("Segoe UI", 8.5F);
+                tb.Font = Theme.UiFont("Segoe UI", 8.5F);
                 tb.BackColor = Theme.Card;
                 tb.ForeColor = Theme.TextMain;
             }

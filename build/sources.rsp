@@ -15,6 +15,7 @@
 "src\DDTDesktop\Dpi.cs"
 "src\DDTDesktop\DarkControls.cs"
 "src\DDTDesktop\Icons.cs"
+"src\DDTDesktop\UpdateDialog.cs"
 "src\DDTDesktop\LoginPanel.cs"
 "src\DDTDesktop\GamePanel.cs"
 "src\DDTDesktop\KeepActiveBrowser.cs"

@@ -45,7 +45,7 @@ namespace DDTDesktop
 
             _title.Text = "力度帮打";
             _title.ForeColor = Theme.TextMain;
-            _title.Font = new Font("Segoe UI", 10F, FontStyle.Bold);
+            _title.Font = Theme.UiFont("Segoe UI", 10F, FontStyle.Bold);
             _title.AutoSize = true;
             Controls.Add(_title);
 
@@ -63,14 +63,14 @@ namespace DDTDesktop
 
             _capPower.Text = "目标力度（0~100）";
             _capPower.ForeColor = Theme.TextDim;
-            _capPower.Font = new Font("Segoe UI", 8.5F);
+            _capPower.Font = Theme.UiFont("Segoe UI", 8.5F);
             _capPower.AutoSize = true;
             Controls.Add(_capPower);
 
             _power.Text = "95";
             _power.ForeColor = Theme.TextMain;
             _power.BackColor = Theme.Card;
-            _power.Font = new Font("Segoe UI", 10F);
+            _power.Font = Theme.UiFont("Segoe UI", 10F);
             _power.TextAlign = HorizontalAlignment.Center;
             _power.TextChanged += delegate { UpdateTime(); };
             _power.KeyDown += delegate (object s2, KeyEventArgs e2)
@@ -85,7 +85,7 @@ namespace DDTDesktop
 
             _capBias.Text = "校准";
             _capBias.ForeColor = Theme.TextDim;
-            _capBias.Font = new Font("Segoe UI", 8.5F);
+            _capBias.Font = Theme.UiFont("Segoe UI", 8.5F);
             _capBias.AutoSize = true;
             Controls.Add(_capBias);
 
@@ -94,20 +94,20 @@ namespace DDTDesktop
             _bias.Text = Settings.Current.PowerAssistBiasMs.ToString();
             _bias.ForeColor = Theme.TextMain;
             _bias.BackColor = Theme.Card;
-            _bias.Font = new Font("Segoe UI", 9F);
+            _bias.Font = Theme.UiFont("Segoe UI", 9F);
             _bias.TextAlign = HorizontalAlignment.Center;
             _bias.TextChanged += delegate { UpdateTime(); };
             _bias.Leave += delegate { SaveBias(); };
             Controls.Add(_bias);
 
             _time.ForeColor = Theme.AccentHover;
-            _time.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
+            _time.Font = Theme.UiFont("Segoe UI", 9F, FontStyle.Bold);
             _time.AutoSize = false;
             _time.TextAlign = ContentAlignment.MiddleLeft;
             Controls.Add(_time);
 
             _hint.ForeColor = Theme.TextDim;
-            _hint.Font = new Font("Microsoft YaHei UI", 7.5F);
+            _hint.Font = Theme.UiFont("Microsoft YaHei UI", 7.5F);
             _hint.AutoSize = false;
             _hint.Text = "客户端每帧 +1 力度、24 帧/秒（EnergyView: FORCE_MAX 2000 / STEP 20）。\n"
                        + "执行后按住空格，松开即发射，需轮到本账号出手。\n"
@@ -119,13 +119,13 @@ namespace DDTDesktop
             _run.FlatAppearance.BorderSize = 0;
             _run.BackColor = Theme.Accent;
             _run.ForeColor = Color.White;
-            _run.Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Bold);
+            _run.Font = Theme.UiFont("Microsoft YaHei UI", 9F, FontStyle.Bold);
             _run.Cursor = Cursors.Hand;
             _run.Click += delegate { Execute(); };
             Controls.Add(_run);
 
             _status.ForeColor = Theme.TextDim;
-            _status.Font = new Font("Microsoft YaHei UI", 8F);
+            _status.Font = Theme.UiFont("Microsoft YaHei UI", 8F);
             _status.AutoSize = false;
             Controls.Add(_status);
 

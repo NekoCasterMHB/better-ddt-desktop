@@ -86,7 +86,7 @@ namespace DDTDesktop
 
             _hint.Text = "单价 " + price.ToString("0") + " 积分 · 余额 " + balance.ToString("0");
             _hint.ForeColor = Theme.TextDim;
-            _hint.Font = new Font("Segoe UI", 9F);
+            _hint.Font = Theme.UiFont("Segoe UI", 9F);
             _hint.SetBounds(24, 52, 390, 20);
             Controls.Add(_hint);
 
@@ -103,7 +103,7 @@ namespace DDTDesktop
 
             _hasPass.Text = "房间有密码";
             _hasPass.ForeColor = Theme.TextMain;
-            _hasPass.Font = new Font("Segoe UI", 9F);
+            _hasPass.Font = Theme.UiFont("Segoe UI", 9F);
             _hasPass.AutoSize = true;
             _hasPass.Location = new Point(24, 126);
             _hasPass.CheckedChanged += delegate { UpdatePassVisibility(); };
@@ -111,7 +111,7 @@ namespace DDTDesktop
 
             _passCap.Text = "房间密码";
             _passCap.ForeColor = Theme.TextDim;
-            _passCap.Font = new Font("Segoe UI", 9F);
+            _passCap.Font = Theme.UiFont("Segoe UI", 9F);
             _passCap.AutoSize = true;
             _passCap.Location = new Point(24, 154);
             Controls.Add(_passCap);
@@ -123,13 +123,13 @@ namespace DDTDesktop
             _okBtn.BackColor = Theme.Accent;
             _okBtn.ForeColor = Color.White;
             _okBtn.FlatAppearance.MouseOverBackColor = Theme.AccentHover;
-            _okBtn.Font = new Font("Segoe UI", 10F, FontStyle.Bold);
+            _okBtn.Font = Theme.UiFont("Segoe UI", 10F, FontStyle.Bold);
             Controls.Add(_okBtn);
             AcceptButton = _okBtn;
 
             _tip.Text = "提交后会真实扣积分并派号进房";
             _tip.ForeColor = Theme.TextDim;
-            _tip.Font = new Font("Segoe UI", 8.5F);
+            _tip.Font = Theme.UiFont("Segoe UI", 8.5F);
             _tip.AutoSize = true;
             _tip.Location = new Point(24, 272);
             Controls.Add(_tip);
@@ -233,7 +233,7 @@ namespace DDTDesktop
             b.FlatStyle = FlatStyle.Flat;
             b.BackColor = Theme.Card;
             b.ForeColor = Theme.TextMain;
-            b.Font = new Font("Segoe UI", 9F);
+            b.Font = Theme.UiFont("Segoe UI", 9F);
             b.Cursor = Cursors.Hand;
             b.FlatAppearance.BorderSize = 0;
             b.Click += click;
@@ -245,7 +245,7 @@ namespace DDTDesktop
             {
                 Text = text,
                 ForeColor = Theme.TextDim,
-                Font = new Font("Segoe UI", 9F),
+                Font = Theme.UiFont("Segoe UI", 9F),
                 AutoSize = true,
                 Location = new Point(x, y),
             };
@@ -256,7 +256,7 @@ namespace DDTDesktop
         {
             tb.Location = new Point(x, y);
             tb.Size = new Size(w, 28);
-            tb.Font = new Font("Segoe UI", 9.5F);
+            tb.Font = Theme.UiFont("Segoe UI", 9.5F);
             tb.BackColor = Theme.Card;
             tb.ForeColor = Theme.TextMain;
             parent.Controls.Add(tb);
@@ -292,14 +292,14 @@ namespace DDTDesktop
 
             _empty.Text = "还没有订单";
             _empty.ForeColor = Theme.TextDim;
-            _empty.Font = new Font("Segoe UI", 9F);
+            _empty.Font = Theme.UiFont("Segoe UI", 9F);
             _empty.TextAlign = ContentAlignment.MiddleCenter;
             _empty.SetBounds(16, 78, ClientSize.Width - 32, 320);
             _empty.Visible = false;
             Controls.Add(_empty);
 
             _status.ForeColor = Theme.TextDim;
-            _status.Font = new Font("Segoe UI", 8.5F);
+            _status.Font = Theme.UiFont("Segoe UI", 8.5F);
             _status.SetBounds(16, 52, 400, 18);
             Controls.Add(_status);
 
@@ -311,7 +311,7 @@ namespace DDTDesktop
                 FlatStyle = FlatStyle.Flat,
                 BackColor = Theme.Card,
                 ForeColor = Theme.TextMain,
-                Font = new Font("Segoe UI", 9.5F),
+                Font = Theme.UiFont("Segoe UI", 9.5F),
                 Cursor = Cursors.Hand,
             };
             refresh.FlatAppearance.BorderSize = 0;
@@ -326,7 +326,7 @@ namespace DDTDesktop
                 FlatStyle = FlatStyle.Flat,
                 BackColor = Theme.Card,
                 ForeColor = Theme.TextMain,
-                Font = new Font("Segoe UI", 9.5F),
+                Font = Theme.UiFont("Segoe UI", 9.5F),
                 Cursor = Cursors.Hand,
             };
             close.FlatAppearance.BorderSize = 0;
@@ -367,7 +367,7 @@ namespace DDTDesktop
                 {
                     Text = Line(o),
                     ForeColor = StatusColor(BossClient.StrOf(o, "status")),
-                    Font = new Font("Segoe UI", 9F),
+                    Font = Theme.UiFont("Segoe UI", 9F),
                     AutoSize = false,
                     Location = new Point(Dpi.S(4), y),
                     Size = new Size(w, Dpi.S(22)),

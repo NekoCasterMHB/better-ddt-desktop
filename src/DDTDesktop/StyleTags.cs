@@ -56,7 +56,7 @@ namespace DDTDesktop
         void LayoutTags(int width)
         {
             _rects.Clear();
-            var font = new Font("Segoe UI", 8.5F);
+            var font = Theme.UiFont("Segoe UI", 8.5F);
             int x = 0, y = 0, lineH = 22;
             using (var g = CreateGraphics())
             {
@@ -78,7 +78,7 @@ namespace DDTDesktop
             using (var b = new SolidBrush(BackColor)) g.FillRectangle(b, ClientRectangle);
             LayoutTags(Width);
 
-            using (var font = new Font("Segoe UI", 8.5F))
+            using (var font = Theme.UiFont("Segoe UI", 8.5F))
             {
                 for (int i = 0; i < _rects.Count && i < _items.Count; i++)
                 {

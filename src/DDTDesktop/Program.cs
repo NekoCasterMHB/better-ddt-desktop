@@ -591,7 +591,7 @@ namespace DDTDesktop
                         BeginInvoke((Action)delegate
                         {
                             _updChecking = false;
-                            if (r.HasNew) _tabBar.ShowUpdateBadge(r.Latest, r.Url);
+                            if (r.HasNew) _tabBar.ShowUpdateBadge(r.Latest, r.Url, r.Notes);
                         });
                     }
                     catch { _updChecking = false; }
@@ -1049,38 +1049,34 @@ namespace DDTDesktop
 
         /// <summary>
         /// 窗口尺寸唯一入口（全局生效，工作台与游戏标签共用）：
-        ///   最小窗口 = 游戏页 1:1（工作台与游戏标签统一 1000×600 视口，切标签不改窗口大小）
-        ///   完整窗口 = 外层背景图 1600×900 完整显示的尺寸；屏幕装不下时按比例缩放页面（不拉伸 Flash）
+        ///   最小窗口 = 游戏页 1000×600 逻辑视口；完整窗口 = 1600×900 逻辑视口。
+        ///   窗口物理尺寸跟随系统 DPI 放大，同时页面按同样比例 zoom，保证 CSS 视口仍是逻辑尺寸
+        ///   （游戏内坐标、托管取色/点击、录制回放都继续用 1000×600 / 1600×900）。
         /// </summary>
         public void SetWindowMode(bool full)
         {
             FormBorderStyle = FormBorderStyle.None;
             int chromeH = _tabBar.Height; // 标题栏与标签栏已合并为一行
-            double zoom = 1.0;
             // 用 WorkingArea：Bounds 包含任务栏区域，1080p/1366×768 上完整窗口底部会被任务栏遮住
             var scr = Screen.FromControl(this).WorkingArea;
-            Size target;
 
-            if (full)
+            Size logical = full ? BackgroundSize : GameContentSize;
+            double want = Dpi.Factor;                 // 跟随系统缩放：100%→1，150%→1.5，200%→2
+            if (want < 1.0) want = 1.0;
+            double zoom = want;
+
+            int contentW = (int)Math.Round(logical.Width * want);
+            int contentH = (int)Math.Round(logical.Height * want);
+            int availH = Math.Max(logical.Height, scr.Height - chromeH);
+            if (contentW > scr.Width || contentH > availH)
             {
-                int wantH = BackgroundSize.Height + chromeH;
-                if (BackgroundSize.Width <= scr.Width && wantH <= scr.Height)
-                {
-                    target = new Size(BackgroundSize.Width, wantH);
-                }
-                else
-                {
-                    target = new Size(scr.Width, scr.Height);
-                    int availW = scr.Width;
-                    int availH = scr.Height - chromeH;
-                    zoom = Math.Min((double)availW / BackgroundSize.Width, (double)availH / BackgroundSize.Height);
-                }
+                // 屏幕放不下时按可用区域等比缩小，但不放大超过系统缩放
+                zoom = Math.Min((double)scr.Width / logical.Width, (double)availH / logical.Height);
+                if (zoom > want) zoom = want;
+                contentW = (int)Math.Round(logical.Width * zoom);
+                contentH = (int)Math.Round(logical.Height * zoom);
             }
-            else
-            {
-                // 最小窗口：工作台与游戏标签统一 1000×600 内容区，切标签时窗口大小不变
-                target = new Size(GameContentSize.Width, GameContentSize.Height + chromeH);
-            }
+            Size target = new Size(contentW, contentH + chromeH);
 
             // 备忘录打开时是"窗口右侧额外挂一块"，目标宽度要把它算上
             if (_right != null && _right.Visible) target.Width += RightWidth;
@@ -1263,6 +1259,29 @@ namespace DDTDesktop
             try { if (!VcRuntime.Ensure()) return; }
             catch { }
 
+            // 取真实显示器 DPI（125%/150%）：必须在创建主窗口前初始化，
+            // 否则 TabBar 等静态尺寸会按 96 DPI 算好，后面再改就来不及了。
+            try
+            {
+                using (var probe = new Form
+                {
+                    FormBorderStyle = FormBorderStyle.None,
+                    ShowInTaskbar = false,
+                    StartPosition = FormStartPosition.Manual,
+                    Location = new Point(Screen.PrimaryScreen.WorkingArea.Right - 8,
+                                         Screen.PrimaryScreen.WorkingArea.Bottom - 8),
+                    Size = new Size(8, 8),
+                })
+                {
+                    // 必须真正 Show 一次：未显示的窗口 GetDpiForWindow 只会给 96
+                    probe.Show();
+                    Application.DoEvents();
+                    Dpi.InitFromWindow(probe.Handle);
+                    probe.Hide();
+                }
+            }
+            catch { }
+
             try { Run(); }
             catch (Exception ex)
             {
@@ -1384,6 +1403,28 @@ namespace DDTDesktop
                 }
                 catch { }
             };
+            // Cef.Initialize 之后进程 DPI 感知可能已变为 per-monitor，
+            // 此时再探测一次才能拿到显示器实际的 125%/150%（之前是 96）。
+            try
+            {
+                using (var probe = new Form
+                {
+                    FormBorderStyle = FormBorderStyle.None,
+                    ShowInTaskbar = false,
+                    StartPosition = FormStartPosition.Manual,
+                    Location = new Point(Screen.PrimaryScreen.WorkingArea.Right - 8,
+                                         Screen.PrimaryScreen.WorkingArea.Bottom - 8),
+                    Size = new Size(8, 8),
+                })
+                {
+                    probe.Show();
+                    Application.DoEvents();
+                    Dpi.InitFromWindow(probe.Handle);
+                    probe.Hide();
+                }
+            }
+            catch { }
+
             Application.Run(new MainForm());
 
             Cef.Shutdown();

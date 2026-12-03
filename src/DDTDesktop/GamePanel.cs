@@ -457,6 +457,10 @@ namespace DDTDesktop
         {
             try
             {
+                // 房间取色用的是逻辑 1000/1600 坐标；PostMessage 需要物理客户区坐标
+                double z = GetPageScale();
+                if (z > 0.01 && Math.Abs(z - 1.0) > 0.001)
+                    p = new Point((int)Math.Round(p.X * z), (int)Math.Round(p.Y * z));
                 // 必须用取样时那个窗口，否则可能点到别的标签（Handle=0 时枚举会扫到全桌面）
                 var hwnd = _lastRenderHwnd;
                 if (hwnd == IntPtr.Zero || !IsWindow(hwnd)) return false;
@@ -488,8 +492,11 @@ namespace DDTDesktop
         {
             click = Point.Empty;
             diag = "";
-            int bw = _browser == null ? 0 : _browser.Width;
-            int bh = _browser == null ? 0 : _browser.Height;
+            double pageScale = GetPageScale();
+            if (pageScale <= 0.01) pageScale = 1.0;
+            // 画面按系统 DPI 放大后，物理宽度要除以 zoom 才是逻辑 1000/1600
+            int bw = _browser == null ? 0 : (int)Math.Round(_browser.Width / pageScale);
+            int bh = _browser == null ? 0 : (int)Math.Round(_browser.Height / pageScale);
             Point[] pts; Point cPt;
             if (!RoomAuto.Region(bw, out pts, out cPt)) { diag = "宽度不匹配 W=" + bw; return RoomAuto.State.None; }
 
@@ -500,7 +507,7 @@ namespace DDTDesktop
             //    还会强制渲染一帧，长按蓄力/走位时会明显卡顿。
             if (_active)
             {
-                if (SampleWindowPoints(pts, out cols, out cw, out ch, out note))
+                if (SampleWindowPoints(pts, pageScale, out cols, out cw, out ch, out note))
                     how = "printwindow " + cw + "x" + ch;
             }
 
@@ -525,8 +532,8 @@ namespace DDTDesktop
                 int ox = cx, oy = cy, clipW = cwd, clipH = chh;
                 if (png == null)
                 {
-                    png = CapturePngForAnalysis(1500);   // clip 失败 → 退回整屏
-                    ox = 0; oy = 0;
+                    png = CapturePngForAnalysis(1500);   // clip 失败 → 退回整屏（已归一化到逻辑分辨率）
+                    ox = 0; oy = 0; clipW = 0; clipH = 0;
                 }
                 if (png != null)
                 {
@@ -537,11 +544,14 @@ namespace DDTDesktop
                         {
                             if (bw < 900) bw = bmp.Width;
                             int bw2 = bmp.Width, bh2 = bmp.Height;
+                            double kx = clipW > 0 ? (double)bw2 / clipW : 1.0;
+                            double ky = clipH > 0 ? (double)bh2 / clipH : 1.0;
                             cols = new Color[pts.Length];
                             bool ok = true;
                             for (int i = 0; i < pts.Length; i++)
                             {
-                                int sx = pts[i].X - ox, sy = pts[i].Y - oy;
+                                int sx = (int)Math.Round((pts[i].X - ox) * kx);
+                                int sy = (int)Math.Round((pts[i].Y - oy) * ky);
                                 if (sx < 1 || sy < 1 || sx + 1 >= bw2 || sy + 1 >= bh2) { ok = false; break; }
                                 int r = 0, g = 0, b = 0, n = 0;
                                 for (int dy = -1; dy <= 1; dy++)
@@ -565,7 +575,7 @@ namespace DDTDesktop
             // ③ 兜底：PrintWindow（活动标签已经试过，不重复）
             if (cols == null && !_active)
             {
-                if (SampleWindowPoints(pts, out cols, out cw, out ch, out note))
+                if (SampleWindowPoints(pts, pageScale, out cols, out cw, out ch, out note))
                     how = "printwindow " + cw + "x" + ch;
             }
             if (cols == null)
@@ -574,7 +584,6 @@ namespace DDTDesktop
                 return RoomAuto.State.None;
             }
 
-            bw = _browser == null ? bw : Math.Max(bw, _browser.Width);
             var st = RoomAuto.Classify(cols, bw >= 1500 ? 1600 : 1000, out click);
             var sb = new System.Text.StringBuilder();
             sb.Append(how + " pts=");
@@ -586,7 +595,7 @@ namespace DDTDesktop
         }
 
         /// <summary>把本标签窗口画到内存位图，取多个点的 3×3 平均色</summary>
-        bool SampleWindowPoints(Point[] pt, out Color[] colors, out int cw, out int ch, out string note)
+        bool SampleWindowPoints(Point[] pt, double scale, out Color[] colors, out int cw, out int ch, out string note)
         {
             colors = null; cw = 0; ch = 0; note = "";
             if (_browser == null || !_browser.IsHandleCreated || _browser.Handle == IntPtr.Zero)
@@ -598,8 +607,13 @@ namespace DDTDesktop
             if (!GetClientRect(hwnd, out rc)) { note = "GetClientRect失败"; return false; }
             int w = rc.Right, h = rc.Bottom;
             cw = w; ch = h;
+            if (scale <= 0) scale = 1.0;
             foreach (var p in pt)
-                if (w < p.X + 2 || h < p.Y + 2) { note = "客户区比坐标小"; return false; }
+            {
+                int px = (int)Math.Round(p.X * scale);
+                int py = (int)Math.Round(p.Y * scale);
+                if (w < px + 2 || h < py + 2) { note = "客户区比坐标小"; return false; }
+            }
 
             lock (_capLock)
             {
@@ -616,10 +630,12 @@ namespace DDTDesktop
                     for (int i = 0; i < pt.Length; i++)
                     {
                         int r = 0, gg = 0, b = 0, n = 0;
+                        int px0 = (int)Math.Round(pt[i].X * scale);
+                        int py0 = (int)Math.Round(pt[i].Y * scale);
                         for (int dy = -1; dy <= 1; dy++)
                             for (int dx = -1; dx <= 1; dx++)
                             {
-                                Color px = bmp.GetPixel(pt[i].X + dx, pt[i].Y + dy);
+                                Color px = bmp.GetPixel(px0 + dx, py0 + dy);
                                 r += px.R; gg += px.G; b += px.B; n++;
                             }
                         colors[i] = Color.FromArgb(r / n, gg / n, b / n);
@@ -664,6 +680,7 @@ namespace DDTDesktop
             {
                 if (!_browser.IsBrowserInitialized) return;
                 try { NoDeactivate.Hook(Handle); } catch { }
+                ApplyZoom();
                 // 高 DPI 诊断：游戏视口必须 1 CSS px = 1 物理 px（Program 里已强制
                 // --force-device-scale-factor=1）。若这里读到 >1，说明缩放没被压住，
                 // 1000×600 的 Flash 会被裁切；把数值写到 Data/display_dpi.log 方便排查。
@@ -874,10 +891,44 @@ namespace DDTDesktop
                 var task = dt.Page.CaptureScreenshotAsync("png", null, null, true);
                 if (!task.Wait(timeoutMs)) return null;
                 var resp = task.Result;
-                return resp == null ? null : resp.Data;
+                return resp == null ? null : NormalizeAnalysisPng(resp.Data);
                 }
             }
             catch { return null; }
+        }
+
+        /// <summary>把整屏分析截图归一化到逻辑分辨率（1000×600 / 1600×900），供风力/屏距使用</summary>
+        byte[] NormalizeAnalysisPng(byte[] png)
+        {
+            try
+            {
+                double z = GetPageScale();
+                if (Math.Abs(z - 1.0) <= 0.001) return png;
+                Size phys = GetSurfaceSize();
+                int lw = (int)Math.Round(phys.Width / z);
+                int lh = (int)Math.Round(phys.Height / z);
+                if (lw < 50 || lh < 50) return png;
+                using (var ms = new System.IO.MemoryStream(png))
+                using (var src = new Bitmap(ms))
+                {
+                    if (Math.Abs(src.Width - lw) <= 2 && Math.Abs(src.Height - lh) <= 2) return png;
+                    using (var dst = new Bitmap(lw, lh))
+                    {
+                        using (var gg = Graphics.FromImage(dst))
+                        {
+                            gg.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                            gg.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+                            gg.DrawImage(src, new Rectangle(0, 0, lw, lh));
+                        }
+                        using (var om = new System.IO.MemoryStream())
+                        {
+                            dst.Save(om, System.Drawing.Imaging.ImageFormat.Png);
+                            return om.ToArray();
+                        }
+                    }
+                }
+            }
+            catch { return png; }
         }
 
         /// <summary>只截指定矩形（CSS 像素）的 DevTools 截图，用于房间按钮取色；失败返回 null</summary>
@@ -907,16 +958,27 @@ namespace DDTDesktop
             catch { return null; }
         }
 
-        /// <summary>页面缩放（不拉伸 Flash）：1.0 = 100%，0.9 = 90%。用于「完整窗口」完整显示 1600×900 背景图</summary>
+        double _pageZoom = 1.0;
+
+        /// <summary>
+        /// 页面缩放：1.0 = 100%。跟随系统 DPI 时窗口物理尺寸放大，同时页面按同样比例 zoom，
+        /// CSS 视口仍保持 1000×600 / 1600×900，游戏坐标不变。
+        /// </summary>
         public void SetZoom(double scale)
+        {
+            if (scale <= 0) scale = 1.0;
+            _pageZoom = scale;
+            ApplyZoom();
+        }
+
+        void ApplyZoom()
         {
             try
             {
-                if (scale <= 0) scale = 1.0;
                 var ib = _browser == null ? null : _browser.GetBrowser();
                 var host = ib == null ? null : ib.GetHost();
                 if (host == null) return;
-                host.SetZoomLevel(Math.Log(scale) / Math.Log(1.2)); // Chromium 每级缩放 1.2 倍
+                host.SetZoomLevel(Math.Log(_pageZoom) / Math.Log(1.2)); // Chromium 每级缩放 1.2 倍
             }
             catch { }
         }

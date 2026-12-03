@@ -59,7 +59,7 @@ namespace DDTDesktop
                 {
                     Size = new Size(NavW - 20, 36),
                     Location = new Point(10, 20 + i * 44),
-                    Font = new Font("Segoe UI", 10F),
+                    Font = Theme.UiFont("Segoe UI", 10F),
                     Checked = i == 0,
                 };
                 int idx = i;
@@ -123,8 +123,8 @@ namespace DDTDesktop
             Title(page, "启动与窗口", ref y);
 
             RowLabel(page, "默认窗口模式", y);
-            var radMin = new DarkRadioButton { Text = "最小窗口", ForeColor = Theme.TextMain, Location = new Point(180, y), AutoSize = true };
-            var radFull = new DarkRadioButton { Text = "完整窗口", ForeColor = Theme.TextMain, Location = new Point(180, y + 26), AutoSize = true };
+            var radMin = new DarkRadioButton { Text = "最小窗口", ForeColor = Theme.TextMain, Font = Theme.UiFont("Microsoft YaHei UI", 10F), Location = new Point(180, y), AutoSize = true };
+            var radFull = new DarkRadioButton { Text = "完整窗口", ForeColor = Theme.TextMain, Font = Theme.UiFont("Microsoft YaHei UI", 10F), Location = new Point(180, y + 26), AutoSize = true };
             radMin.Checked = !_s.DefaultFullscreen;
             radFull.Checked = _s.DefaultFullscreen;
             radMin.CheckedChanged += delegate { if (radMin.Checked) { _s.DefaultFullscreen = false; Persist(); ApplyWindowMode(false); } };
@@ -137,7 +137,7 @@ namespace DDTDesktop
             {
                 Text = "下次启动会自动沿用上次关闭时的窗口尺寸；这里只是首次启动的默认值。",
                 ForeColor = Theme.TextDim,
-                Font = new Font("Segoe UI", 9F),
+                Font = Theme.UiFont("Segoe UI", 9F),
                 Location = new Point(28, y),
                 Size = new Size(540, 20),
             };
@@ -152,7 +152,7 @@ namespace DDTDesktop
                 Location = new Point(180, y - 4),
                 Size = new Size(260, 28),
                 DropDownStyle = ComboBoxStyle.DropDownList,
-                Font = new Font("Segoe UI", 10F),
+                Font = Theme.UiFont("Segoe UI", 10F),
             };
             sort.Items.Add("上次启动时间");
             sort.Items.Add("账号名称");
@@ -188,14 +188,14 @@ namespace DDTDesktop
             {
                 Location = new Point(228, y - 2),
                 Size = new Size(72, 26),
-                Font = new Font("Segoe UI", 9.5F),
+                Font = Theme.UiFont("Segoe UI", 9.5F),
                 Text = _s.CacheSizeMb.ToString(),
             };
             var cacheUnit = new Label
             {
                 Text = "MB（每个账号，128~8192，重启生效）",
                 ForeColor = Theme.TextDim,
-                Font = new Font("Segoe UI", 9F),
+                Font = Theme.UiFont("Segoe UI", 9F),
                 Location = new Point(306, y + 2),
                 AutoSize = true,
             };
@@ -217,7 +217,7 @@ namespace DDTDesktop
             {
                 Location = new Point(180, y - 2),
                 Size = new Size(300, 26),
-                Font = new Font("Segoe UI", 9.5F),
+                Font = Theme.UiFont("Segoe UI", 9.5F),
                 Text = _s.ShotPath ?? "",
             };
             var browse = new Button
@@ -273,7 +273,7 @@ namespace DDTDesktop
                        "「切屏 / 自动 pass / 1+2 自埋」的，以那个为准。" + Environment.NewLine +
                        "回合判定读取游戏改写的页面标题（轮到你出手了），不抓包、不截图；同一回合只触发一次。",
                 ForeColor = Theme.TextDim,
-                Font = new Font("Segoe UI", 9F),
+                Font = Theme.UiFont("Segoe UI", 9F),
                 AutoSize = false,
                 Location = new Point(28, y + 4),
                 Size = new Size(540, 58),
@@ -295,7 +295,7 @@ namespace DDTDesktop
             {
                 Text = "用法：点击右侧输入框后直接按下想要的按键（支持 Ctrl / Alt / Shift 组合）；Backspace 清空。修改后关闭本窗口即重新注册。",
                 ForeColor = Theme.TextDim,
-                Font = new Font("Segoe UI", 9F),
+                Font = Theme.UiFont("Segoe UI", 9F),
                 Location = new Point(44, y + 16),
                 Size = new Size(540, 60),
             };
@@ -308,7 +308,7 @@ namespace DDTDesktop
             {
                 Text = label,
                 ForeColor = Theme.TextMain,
-                Font = new Font("Segoe UI", 10F),
+                Font = Theme.UiFont("Segoe UI", 10F),
                 Location = new Point(44, y + 4),
                 AutoSize = true,
             };
@@ -321,7 +321,7 @@ namespace DDTDesktop
                 ShortcutsEnabled = false,
                 Location = new Point(320, y),
                 Size = new Size(200, 28),
-                Font = new Font("Segoe UI", 10F),
+                Font = Theme.UiFont("Segoe UI", 10F),
                 TextAlign = HorizontalAlignment.Center,
                 BackColor = Theme.Card,
                 ForeColor = Theme.TextMain,
@@ -349,7 +349,7 @@ namespace DDTDesktop
             {
                 Text = AppInfo.DisplayName + "  v" + AppInfo.Version,
                 ForeColor = Theme.TextMain,
-                Font = new Font("Segoe UI", 14F, FontStyle.Bold),
+                Font = Theme.UiFont("Segoe UI", 14F, FontStyle.Bold),
                 Location = new Point(28, y),
                 AutoSize = true,
             };
@@ -376,7 +376,7 @@ namespace DDTDesktop
             {
                 Text = AppInfo.Tagline,
                 ForeColor = Theme.TextDim,
-                Font = new Font("Segoe UI", 9.5F),
+                Font = Theme.UiFont("Segoe UI", 9.5F),
                 Location = new Point(28, y),
                 Size = new Size(540, 20),
             };
@@ -397,7 +397,7 @@ namespace DDTDesktop
                 {
                     Text = f,
                     ForeColor = Theme.TextDim,
-                    Font = new Font("Segoe UI", 9F),
+                    Font = Theme.UiFont("Segoe UI", 9F),
                     Location = new Point(28, y),
                     Size = new Size(560, 20),
                 };
@@ -411,7 +411,7 @@ namespace DDTDesktop
             {
                 Text = "C# / WinForms（自绘无边框界面） · CefSharp 87（Chromium 87 + PPAPI Flash 26）",
                 ForeColor = Theme.TextDim,
-                Font = new Font("Segoe UI", 9F),
+                Font = Theme.UiFont("Segoe UI", 9F),
                 Location = new Point(28, y),
                 Size = new Size(560, 20),
             };
@@ -424,7 +424,7 @@ namespace DDTDesktop
                 ForeColor = Theme.AccentHover,
                 LinkColor = Theme.AccentHover,
                 ActiveLinkColor = Theme.Accent,
-                Font = new Font("Segoe UI", 9F),
+                Font = Theme.UiFont("Segoe UI", 9F),
                 Location = new Point(28, y),
                 AutoSize = true,
             };
@@ -444,7 +444,7 @@ namespace DDTDesktop
                 FlatStyle = FlatStyle.Flat,
                 BackColor = Theme.Card,
                 ForeColor = Theme.TextMain,
-                Font = new Font("Segoe UI", 9.5F),
+                Font = Theme.UiFont("Segoe UI", 9.5F),
                 Cursor = Cursors.Hand,
             };
             updBtn.FlatAppearance.BorderSize = 0;
@@ -454,7 +454,7 @@ namespace DDTDesktop
             {
                 Text = "当前 v" + AppInfo.Version,
                 ForeColor = Theme.TextDim,
-                Font = new Font("Segoe UI", 9F),
+                Font = Theme.UiFont("Segoe UI", 9F),
                 Location = new Point(150, y + 5),
                 AutoSize = true,
             };
@@ -500,7 +500,7 @@ namespace DDTDesktop
                 Text = "本软件为第三方非官方客户端，与游戏运营方无关；不含任何游戏资源，仅供学习与个人使用。" +
                        "使用第三方客户端存在账号风险，请自行评估。",
                 ForeColor = Theme.TextDim,
-                Font = new Font("Segoe UI", 9F),
+                Font = Theme.UiFont("Segoe UI", 9F),
                 Location = new Point(28, y),
                 Size = new Size(560, 40),
             };
@@ -512,7 +512,7 @@ namespace DDTDesktop
             {
                 Text = "启用屏距计算工具（工具箱菜单中显示）",
                 ForeColor = Theme.TextMain,
-                Font = new Font("Segoe UI", 10F),
+                Font = Theme.UiFont("Segoe UI", 10F),
                 Location = new Point(28, y),
                 AutoSize = true,
                 Checked = _s.CalcEnabled,
@@ -528,7 +528,7 @@ namespace DDTDesktop
             {
                 Text = text,
                 ForeColor = Theme.TextDim,
-                Font = new Font("Segoe UI", 9.5F, FontStyle.Bold),
+                Font = Theme.UiFont("Segoe UI", 9.5F, FontStyle.Bold),
                 Location = new Point(28, y),
                 AutoSize = true,
             };
@@ -542,7 +542,7 @@ namespace DDTDesktop
             {
                 Text = text,
                 ForeColor = Theme.TextMain,
-                Font = new Font("Segoe UI", 10F),
+                Font = Theme.UiFont("Segoe UI", 10F),
                 Location = new Point(44, y + 2),
                 AutoSize = true,
             };
@@ -555,7 +555,7 @@ namespace DDTDesktop
             {
                 Text = text,
                 ForeColor = Theme.TextMain,
-                Font = new Font("Segoe UI", 10F),
+                Font = Theme.UiFont("Segoe UI", 10F),
                 Location = new Point(44, y),
                 AutoSize = true,
                 Checked = value,

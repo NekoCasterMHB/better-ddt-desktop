@@ -58,7 +58,7 @@ namespace DDTDesktop
 
             _autoOpen.Text = "启动时自动开启多开助手";
             _autoOpen.ForeColor = Theme.TextDim;
-            _autoOpen.Font = new Font("Segoe UI", 8.5F);
+            _autoOpen.Font = Theme.UiFont("Segoe UI", 8.5F);
             _autoOpen.AutoSize = true;
             _autoOpen.BackColor = Color.Transparent;
             _autoOpen.CheckedChanged += delegate
@@ -78,7 +78,7 @@ namespace DDTDesktop
 
             _empty.Text = "没有在线的账号";
             _empty.ForeColor = Theme.TextDim;
-            _empty.Font = new Font("Segoe UI", 9F);
+            _empty.Font = Theme.UiFont("Segoe UI", 9F);
             _empty.AutoSize = false;
             _empty.TextAlign = ContentAlignment.MiddleCenter;
             _empty.Visible = false;
@@ -170,7 +170,7 @@ namespace DDTDesktop
 
             _roomChk.Text = "自动准备/开始";
             _roomChk.ForeColor = Theme.TextMain;
-            _roomChk.Font = new Font("Segoe UI", 8.5F);
+            _roomChk.Font = Theme.UiFont("Segoe UI", 8.5F);
             _roomChk.AutoSize = true;
             _roomChk.BackColor = Color.Transparent;
             _roomChk.Checked = e.Panel != null && e.Panel.RoomReadyAuto;

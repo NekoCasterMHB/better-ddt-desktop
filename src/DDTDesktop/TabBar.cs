@@ -31,7 +31,7 @@ namespace DDTDesktop
         Timer _animTimer;
 
         // 窗口控制按钮（合并进标题栏：右侧依次 最小化 / 尺寸切换 / 关闭）
-        readonly IconButton _updBtn = new IconButton();     // 有新版本时显示「新」徽标
+        readonly RoundedButton _updBtn = new RoundedButton();  // 有新版本时显示绿色椭圆标签
         readonly IconButton _speedBtn = new IconButton();   // 已隐藏：变速改为按标签页独立
         readonly AssistButton _assistBtn = new AssistButton();  // 多开助手（托管面板），高亮+图标
         readonly IconGlyphButton _toolBtn = new IconGlyphButton { Kind = Icons.Kind.Toolbox };    // 工具箱（备忘录等）
@@ -96,6 +96,10 @@ namespace DDTDesktop
 
         // 活跃标签浅色背景（Chrome 风格）
         static readonly Color TabActive = Color.FromArgb(56, 62, 80);
+        static readonly Color BadgeGreen = Color.FromArgb(46, 168, 94);
+        static readonly Color BadgeGreenDim = Color.FromArgb(30, 128, 70);
+        readonly Timer _updBlink = new Timer { Interval = 600 };
+        bool _updBlinkOn = true;
 
         public TabBar()
         {
@@ -105,15 +109,22 @@ namespace DDTDesktop
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
             Cursor = Cursors.Hand;
 
-            _updBtn.Size = new Size(Dpi.S(34), Dpi.S(28));
-            _updBtn.Text = "新";
+            _updBtn.Radius = 11f;                       // 高度一半，椭圆胶囊
+            _updBtn.Text = "登录器更新";
+            _updBtn.BackColor = BadgeGreen;
+            _updBtn.ForeColor = Color.White;
+            _updBtn.FlatAppearance.MouseOverBackColor = Color.FromArgb(58, 190, 110);
             _updBtn.Visible = false;
+            _updBlink.Tick += delegate
+            {
+                _updBlinkOn = !_updBlinkOn;
+                _updBtn.BackColor = _updBlinkOn ? BadgeGreen : BadgeGreenDim;
+                _updBtn.Invalidate();
+            };
             _updBtn.Click += delegate
             {
-                if (_updUrl.Length > 0)
-                {
-                    try { System.Diagnostics.Process.Start(_updUrl); } catch { }
-                }
+                if (_updUrl.Length == 0) return;
+                UpdateDialog.Show(this, _updVersion, _updUrl, _updNotes);
             };
 
             foreach (var b in new[] { _updBtn, _speedBtn, _assistBtn, _bossBtn, _toolBtn, _setBtn, _minBtn, _sizeBtn, _closeBtn })
@@ -127,17 +138,19 @@ namespace DDTDesktop
                 b.Size = new Size(Dpi.S(36), Dpi.S(28));
                 Controls.Add(b);
             }
-            _updBtn.Font = new Font("Microsoft YaHei UI", 8.5F, FontStyle.Bold);
+            _updBtn.Font = Theme.UiFont("Microsoft YaHei UI", 8.5F, FontStyle.Bold);
+            _updBtn.ForeColor = Color.White;
+            FitUpdateBadge();   // 宽度随文字长度自适应
 
             _speedBtn.Visible = false;                    // 全局倍速已废弃
-            _assistBtn.Font = new Font("Microsoft YaHei UI", 8.5F, FontStyle.Bold);
+            _assistBtn.Font = Theme.UiFont("Microsoft YaHei UI", 8.5F, FontStyle.Bold);
             _assistBtn.Size = new Size(Dpi.S(96), Dpi.S(28));
             _assistBtn.BackColor = Theme.Accent;
             _assistBtn.ForeColor = Color.White;
             _assistBtn.FlatAppearance.MouseOverBackColor = Theme.AccentHover;
             _assistBtn.Click += delegate { if (AssistRequested != null) AssistRequested(this, EventArgs.Empty); };
             _bossBtn.Text = "购买 Boss 战";
-            _bossBtn.Font = new Font("Microsoft YaHei UI", 8.5F, FontStyle.Bold);
+            _bossBtn.Font = Theme.UiFont("Microsoft YaHei UI", 8.5F, FontStyle.Bold);
             _bossBtn.Size = new Size(Dpi.S(112), Dpi.S(28));
             _bossBtn.BackColor = Color.FromArgb(190, 62, 62);
             _bossBtn.ForeColor = Color.White;
@@ -170,7 +183,8 @@ namespace DDTDesktop
             _bossBtn.Location = new Point(right - Dpi.S(420), Dpi.S(6));    // 购买 Boss 战（红色）在多开助手左侧
             // 更新徽标紧贴在「购买 Boss 战」左侧（原来写死 right-300，会与 86px 宽的助手按钮重叠 20px；
             // 助手左侧的空隙只有 22px，放不下 34px 的徽标，所以继续往左让）
-            _updBtn.Location = new Point(_bossBtn.Left - _updBtn.Width - Dpi.S(8), Dpi.S(6));
+            _updBtn.Location = new Point(_bossBtn.Left - _updBtn.Width - Dpi.S(8),
+                                         (Height - _updBtn.Height) / 2);
         }
 
         double _speed = 1.0;
@@ -233,7 +247,7 @@ namespace DDTDesktop
             {
                 Text = "全局加速 " + _speed.ToString("0.0") + "x",
                 ForeColor = Theme.TextMain,
-                Font = new Font("Segoe UI", 9.5F, FontStyle.Bold),
+                Font = Theme.UiFont("Segoe UI", 9.5F, FontStyle.Bold),
                 Location = new Point(Dpi.S(12), Dpi.S(8)),
                 AutoSize = true,
             };
@@ -241,7 +255,7 @@ namespace DDTDesktop
             {
                 Text = "风险提示：变速可能造成音画不同步、掉线或被判定异常",
                 ForeColor = Color.FromArgb(200, 160, 120),
-                Font = new Font("Segoe UI", 8.5F),
+                Font = Theme.UiFont("Segoe UI", 8.5F),
                 Location = new Point(Dpi.S(12), Dpi.S(84)),
                 Size = new Size(Dpi.S(244), Dpi.S(34)),
             };
@@ -249,7 +263,7 @@ namespace DDTDesktop
             {
                 Text = "1.0x",
                 ForeColor = Theme.TextDim,
-                Font = new Font("Segoe UI", 8F),
+                Font = Theme.UiFont("Segoe UI", 8F),
                 Location = new Point(Dpi.S(14), Dpi.S(60)),
                 AutoSize = true,
             };
@@ -257,7 +271,7 @@ namespace DDTDesktop
             {
                 Text = "3.0x",
                 ForeColor = Theme.TextDim,
-                Font = new Font("Segoe UI", 8F),
+                Font = Theme.UiFont("Segoe UI", 8F),
                 Location = new Point(Dpi.S(228), Dpi.S(60)),
                 AutoSize = true,
             };
@@ -309,7 +323,7 @@ namespace DDTDesktop
             var reset = new IconButton
             {
                 Text = "重置",
-                Font = new Font("Segoe UI", 8.5F),
+                Font = Theme.UiFont("Segoe UI", 8.5F),
                 Size = new Size(Dpi.S(52), Dpi.S(24)),
                 Location = new Point(Dpi.S(196), Dpi.S(4)),
                 ForeColor = Theme.TextDim,
@@ -336,21 +350,56 @@ namespace DDTDesktop
 
         /// <summary>同步尺寸切换图标：完整窗口显示「还原」，最小窗口显示「最大化」</summary>
         /// <summary>有新版本：标题栏出现「新」徽标，点击打开下载页</summary>
-        public void ShowUpdateBadge(string version, string url)
+        public void ShowUpdateBadge(string version, string url, string notes)
         {
+            _updVersion = version ?? "";
             _updUrl = url ?? "";
-            _updBtn.Text = "新";
-            _updBtn.ForeColor = Color.FromArgb(255, 130, 90);
-            _updBtn.Visible = true;
+            _updNotes = notes ?? "";
+            _updBtn.Text = "登录器更新";
+            FitUpdateBadge();
+            _updBtnOn();
             LayoutWindowButtons();
+        }
+
+        void _updBtnOn()
+        {
+            _updBtn.Visible = true;
+            _updBlinkOn = true;
+            _updBtn.BackColor = BadgeGreen;
+            _updBtn.Invalidate();
+            _updBlink.Start();
         }
 
         public void ClearUpdateBadge()
         {
+            _updBlink.Stop();
             _updBtn.Visible = false;
         }
 
+        /// <summary>按当前文字实测宽度调整胶囊宽度（不同 DPI/字体下都不会出现省略号）</summary>
+        void FitUpdateBadge()
+        {
+            string t = _updBtn.Text ?? "";
+            Size sz = TextRenderer.MeasureText(t, _updBtn.Font,
+                new Size(int.MaxValue, int.MaxValue),
+                TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
+            int w = Math.Max(Dpi.S(72), sz.Width + Dpi.S(24));
+            _updBtn.Size = new Size(w, Dpi.S(22));
+            _updBtn.Radius = 11f;
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                try { _updBlink.Stop(); _updBlink.Dispose(); } catch { }
+            }
+            base.Dispose(disposing);
+        }
+
         string _updUrl = "";
+        string _updVersion = "";
+        string _updNotes = "";
 
         public void SetFullscreen(bool full)
         {

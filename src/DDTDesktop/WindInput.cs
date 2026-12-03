@@ -71,7 +71,7 @@ namespace DDTDesktop
 
             // 标签
             using (var b = new SolidBrush(Theme.TextDim))
-                g.DrawString("风向", new Font("Segoe UI", 8.5F), b, 2, Height / 2f - 8);
+                g.DrawString("风向", Theme.UiFont("Segoe UI", 8.5F), b, 2, Height / 2f - 8);
 
             // 箭头（外框 + 三角形）
             float cx = Width / 2f + 10, cy = Height / 2f;
@@ -94,7 +94,7 @@ namespace DDTDesktop
             Color relColor = _downwind == true ? Theme.AccentHover
                            : _downwind == false ? Theme.TextDim : Theme.TextDim;
             using (var b = new SolidBrush(relColor))
-                g.DrawString(rel, new Font("Microsoft YaHei UI", 9F, FontStyle.Bold), b,
+                g.DrawString(rel, Theme.UiFont("Microsoft YaHei UI", 9F, FontStyle.Bold), b,
                     new RectangleF(Width - 62, Height / 2f - 10, 56, 20));
         }
     }

@@ -44,7 +44,7 @@ namespace DDTDesktop
                     HasNew = (string)el.Attribute("HasNew") == "true",
                     Latest = (string)el.Attribute("Latest") ?? "",
                     Url = (string)el.Attribute("Url") ?? "",
-                    Notes = "",
+                    Notes = (string)el.Attribute("Notes") ?? "",
                     CheckedAt = (DateTime)el.Attribute("LastCheck"),
                 };
             }
@@ -99,6 +99,26 @@ namespace DDTDesktop
             version = v.Groups[1].Value.TrimStart('v', 'V');
             var u = System.Text.RegularExpressions.Regex.Match(json, "\"url\"\\s*:\\s*\"([^\"]+)\"");
             url = u.Success ? u.Groups[1].Value : "";
+            var n = System.Text.RegularExpressions.Regex.Match(json, "\"notes\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
+            notes = n.Success ? UnescapeJson(n.Groups[1].Value) : "";
+        }
+
+        static string UnescapeJson(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            var sb = new System.Text.StringBuilder(s.Length);
+            for (int i = 0; i < s.Length; i++)
+            {
+                if (s[i] != '\\' || i + 1 >= s.Length) { sb.Append(s[i]); continue; }
+                char c = s[++i];
+                if (c == 'n') sb.Append('\n');
+                else if (c == 'r') sb.Append('\r');
+                else if (c == 't') sb.Append('\t');
+                else if (c == '"') sb.Append('"');
+                else if (c == '\\') sb.Append('\\');
+                else sb.Append(c);
+            }
+            return sb.ToString();
         }
 
         /// <summary>逐段数字比较：0.10.0 > 0.9.9；返回 >0 表示 a 更新</summary>
@@ -133,7 +153,8 @@ namespace DDTDesktop
                     new System.Xml.Linq.XAttribute("LastCheck", r.CheckedAt),
                     new System.Xml.Linq.XAttribute("Latest", r.Latest ?? ""),
                     new System.Xml.Linq.XAttribute("HasNew", r.HasNew),
-                    new System.Xml.Linq.XAttribute("Url", r.Url ?? "")).Save(CachePath);
+                    new System.Xml.Linq.XAttribute("Url", r.Url ?? ""),
+                    new System.Xml.Linq.XAttribute("Notes", r.Notes ?? "")).Save(CachePath);
             }
             catch { }
         }
