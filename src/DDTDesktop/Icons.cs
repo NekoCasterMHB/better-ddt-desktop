@@ -89,14 +89,16 @@ namespace DDTDesktop
                     break;
 
                 case Kind.Settings:
-                    g.DrawEllipse(pen, ox + .36f * s, oy + .36f * s, .28f * s, .28f * s);
+                    // 内孔 + 齿轮外圈 + 8 个齿（之前只有内圆+射线，看起来像太阳）
+                    g.DrawEllipse(pen, ox + .38f * s, oy + .38f * s, .24f * s, .24f * s);
+                    g.DrawEllipse(pen, ox + .23f * s, oy + .23f * s, .54f * s, .54f * s);
                     for (int i = 0; i < 8; i++)
                     {
                         double a = i * Math.PI / 4.0;
-                        float x1 = .50f + (float)Math.Cos(a) * .34f;
-                        float y1 = .50f + (float)Math.Sin(a) * .34f;
-                        float x2 = .50f + (float)Math.Cos(a) * .45f;
-                        float y2 = .50f + (float)Math.Sin(a) * .45f;
+                        float x1 = .50f + (float)Math.Cos(a) * .31f;
+                        float y1 = .50f + (float)Math.Sin(a) * .31f;
+                        float x2 = .50f + (float)Math.Cos(a) * .42f;
+                        float y2 = .50f + (float)Math.Sin(a) * .42f;
                         g.DrawLine(pen, P(ox, oy, s, x1, y1), P(ox, oy, s, x2, y2));
                     }
                     break;
@@ -230,6 +232,8 @@ namespace DDTDesktop
 
         protected override void OnPaint(PaintEventArgs e)
         {
+            // 先铺父容器底色，避免透明背景残留其它控件的旧像素
+            DarkControls.PaintParent(e.Graphics, this);
             Icons.Draw(e.Graphics, Kind, new RectangleF(0, 0, Width, Height), ForeColor, Weight);
         }
     }

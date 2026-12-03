@@ -26,6 +26,22 @@ namespace DDTDesktop
             try { SetWindowTheme(h, "DarkMode_Explorer", null); } catch { }
         }
 
+        /// <summary>
+        /// 显式铺设父容器底色。透明自绘控件如果没有清背景，
+        /// WM_PAINT 复用的表面里会残留窗口其他区域的旧像素（重影/花屏）。
+        /// </summary>
+        public static void PaintParent(Graphics g, Control c)
+        {
+            Color bg = Theme.Bg;
+            Control p = c == null ? null : c.Parent;
+            while (p != null)
+            {
+                if (p.BackColor.A == 255) { bg = p.BackColor; break; }
+                p = p.Parent;
+            }
+            using (var b = new SolidBrush(bg)) g.FillRectangle(b, c.ClientRectangle);
+        }
+
         public static void Prepare(Graphics g)
         {
             try { g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit; } catch { }
@@ -59,6 +75,7 @@ namespace DDTDesktop
         {
             var g = e.Graphics;
             DarkControls.Prepare(g);
+            DarkControls.PaintParent(g, this);
             int box = Dpi.S(15);
             int top = Math.Max(0, (Height - box) / 2);
             var r = new RectangleF(Dpi.S(1) + .5f, top + .5f, box, box);
@@ -107,6 +124,7 @@ namespace DDTDesktop
         {
             var g = e.Graphics;
             DarkControls.Prepare(g);
+            DarkControls.PaintParent(g, this);
             int box = Dpi.S(15);
             int top = Math.Max(0, (Height - box) / 2);
             var r = new RectangleF(Dpi.S(1) + .5f, top + .5f, box, box);
@@ -169,6 +187,40 @@ namespace DDTDesktop
             DrawMode = DrawMode.OwnerDrawFixed;
             ItemHeight = Dpi.S(22);
             DropDownStyle = ComboBoxStyle.DropDownList;
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            base.WndProc(ref m);
+            // 系统绘制的下拉箭头按钮是亮色，FlatStyle/BackColor 都管不到它；
+            // WM_PAINT 之后用暗色覆盖右侧按钮区，再自己画箭头。
+            if (m.Msg == 0x000F /*WM_PAINT*/)
+            {
+                try
+                {
+                    using (var g = Graphics.FromHwnd(Handle))
+                    {
+                        int bw = Dpi.S(21);
+                        var r = new Rectangle(Width - bw, 1, bw - 2, Math.Max(1, Height - 2));
+                        using (var b = new SolidBrush(Theme.Card)) g.FillRectangle(b, r);
+                        using (var pen = new Pen(Theme.Border, 1f))
+                        {
+                            g.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+                            g.DrawLine(pen, Width - bw, 1, Width - bw, Height - 2);
+                        }
+                        float cx = Width - bw / 2f, cy = Height / 2f;
+                        float a = Dpi.SF(3.2f);
+                        using (var pen = new Pen(Theme.TextDim, Math.Max(1.2f, Dpi.SF(1.2f))))
+                        {
+                            pen.StartCap = System.Drawing.Drawing2D.LineCap.Round;
+                            pen.EndCap = System.Drawing.Drawing2D.LineCap.Round;
+                            g.DrawLine(pen, cx - a, cy - a / 2f, cx, cy + a / 2f);
+                            g.DrawLine(pen, cx, cy + a / 2f, cx + a, cy - a / 2f);
+                        }
+                    }
+                }
+                catch { }
+            }
         }
 
         protected override void OnDrawItem(DrawItemEventArgs e)
