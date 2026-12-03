@@ -7,11 +7,20 @@
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/version` | 最新版本 JSON `{version,url,notes,publishedAt}`（程序更新检测用） |
+| GET | `/latest` | **固定最新版直链**，永远指向当前最新 exe（固定文件名 `BetterDDTDesktop-latest.exe`） |
 | GET | `/download` | 最新 exe（R2 直出，带 Content-Disposition） |
 | GET | `/download/<版本>` | 指定版本 exe |
 | GET | `/` | 极简管理页（上传 / 改版本信息） |
 | PUT | `/upload?v=0.8.2&notes=…` | 上传 exe 到 R2 并设为最新（Header `X-Upload-Token`） |
 | PUT | `/release` | 外链模式改版本信息（JSON：version/url/notes） |
+
+固定直链（README / 发版说明统一用这个）：
+
+```
+https://ddt-update.orange-trees.com/latest
+```
+
+`/latest`、`/latest.exe`、`/download/latest.exe` 等价，始终返回最新版，不随版本号变化。
 
 R2 对象布局：`BetterDDTDesktop-v<版本>.exe` + `meta/latest.json`。
 

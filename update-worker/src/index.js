@@ -1,5 +1,6 @@
 // Better DDT Desktop 版本管理 Worker
 //   GET  /version                 最新版本 JSON（程序更新检测用）
+//   GET  /latest                  固定的最新版直链（永远指向当前最新 exe）
 //   GET  /download                302/直出最新 exe
 //   GET  /download/<v>            指定版本
 //   GET  /                        极简管理页（上传/改版本，需 token）
@@ -12,6 +13,7 @@
 
 const EXE_PREFIX = "BetterDDTDesktop-";
 const META_KEY = "meta/latest.json";
+const LATEST_FILENAME = "BetterDDTDesktop-latest.exe";
 // Android 端：同一 Worker，路径 /android/* 区分，R2 前缀 android/
 const ANDROID_APK_PREFIX = "android/BetterDDT-android-";
 const ANDROID_META_KEY = "android/meta/latest.json";
@@ -25,6 +27,18 @@ function json(data, status = 200) {
 
 function html(body, status = 200) {
   return new Response(body, { status, headers: { "Content-Type": "text/html; charset=utf-8" } });
+}
+
+// exe 下载响应：固定 Content-Length，禁止缓存，避免 /latest 拿到旧包
+function exeResponse(obj, filename) {
+  return new Response(obj.body, {
+    headers: {
+      "Content-Type": "application/octet-stream",
+      "Content-Disposition": 'attachment; filename="' + filename + '"',
+      "Content-Length": String(obj.size),
+      "Cache-Control": "no-store",
+    },
+  });
 }
 
 async function readMeta(env) {
@@ -150,19 +164,23 @@ export default {
       });
     }
 
+    // 固定不变的最新版直链：README / 发版说明里只引用这一个地址
+    //   https://ddt-update.orange-trees.com/latest
+    if (request.method === "GET" && (path === "/latest" || path === "/latest.exe" || path === "/download/latest.exe")) {
+      const meta = await readMeta(env);
+      if (meta.key) {
+        const obj = await env.BUCKET.get(meta.key);
+        if (obj) return exeResponse(obj, LATEST_FILENAME);
+      }
+      if (meta.url) return Response.redirect(meta.url, 302);
+      return json({ error: "没有可用版本" }, 404);
+    }
+
     if (request.method === "GET" && (path === "/download" || path === "/download/latest")) {
       const meta = await readMeta(env);
       if (meta.key) {
         const obj = await env.BUCKET.get(meta.key);
-        if (obj) {
-          return new Response(obj.body, {
-            headers: {
-              "Content-Type": "application/octet-stream",
-              "Content-Disposition": 'attachment; filename="' + meta.key + '"',
-              "Content-Length": String(obj.size),
-            },
-          });
-        }
+        if (obj) return exeResponse(obj, meta.key);
       }
       if (meta.url) return Response.redirect(meta.url, 302);
       return json({ error: "没有可用版本" }, 404);
@@ -173,13 +191,7 @@ export default {
       const key = exeKey(v);
       const obj = await env.BUCKET.get(key);
       if (!obj) return json({ error: "版本不存在: " + v }, 404);
-      return new Response(obj.body, {
-        headers: {
-          "Content-Type": "application/octet-stream",
-          "Content-Disposition": 'attachment; filename="' + key + '"',
-          "Content-Length": String(obj.size),
-        },
-      });
+      return exeResponse(obj, key);
     }
 
     // ---------- 管理页 ----------

@@ -73,6 +73,7 @@ $name
   · 已内置 32 位 PPAPI Flash 26.0.0.151（flash\pepflashplayer.dll）
   · 已内置 VC++ 2015-2022 x86 运行库（应用本地部署，无需另外安装）
   · 需要 .NET Framework 4.8（Windows 10 1903+ / Windows 11 自带）
+  · 最新版固定下载直链：https://ddt-update.orange-trees.com/latest
 
 说明
   · 本软件为第三方非官方客户端，与游戏运营方无关，不含任何游戏资源。

@@ -4,8 +4,10 @@ bin/
 obj/
 cefcache/
 
-# 依赖（体积大，需自行下载）
-libs/
+# 依赖（体积大，需自行下载；发行用的 PPAPI Flash 例外，随仓库分发）
+libs/*
+!libs/flash/
+libs/flash/*
 
 # 运行时数据（含账号信息，绝对不要提交）
 Data/
@@ -26,3 +28,6 @@ Data/
 tools/sim/out.txt
 tools/sim/icons.png
 tools/sim/*.png
+
+# 发行用 PPAPI Flash 26（覆盖上面的 libs/ 与 *.dll 排除）
+!libs/flash/pepflashplayer.dll

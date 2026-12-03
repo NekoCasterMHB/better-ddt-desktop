@@ -69,9 +69,18 @@
 
 ### 直接使用
 
+**下载**
+
+| 版本 | 地址 |
+|---|---|
+| 单文件版（永远指向最新版） | https://ddt-update.orange-trees.com/latest |
+| 便携包 / 历史版本 | https://github.com/NekoCasterMHB/better-ddt-desktop/releases |
+
+> `/latest` 是固定链接，不会随版本号变化；单文件版与便携包都已内置 Flash 26 和 VC++ 运行库。
+
 **单文件版（推荐）**
 
-1. 下载 `BetterDDTDesktop.exe`，放到任意可写目录，双击即可；
+1. 打开上面的固定直链（或 Release 页附件）下载 `BetterDDTDesktop.exe`，放到任意可写目录，双击即可；
 2. 首次启动会把 CEF 运行库释放到 `%LOCALAPPDATA%\BetterDDTDesktop\runtime\current\`（升级版本会原地覆盖），之后启动约 1 秒；
 3. 账号、设置、备忘录存在 `%APPDATA%\BetterDDTDesktop\Data\`，缓存存在 `%LOCALAPPDATA%\BetterDDTDesktop\cefcache\`；
 4. 想彻底卸载：删掉这一个 exe + 上述两个目录即可，不写注册表。
@@ -100,7 +109,7 @@
 不需要 Visual Studio，只用 .NET Framework 自带的 `csc.exe` + 两个脚本：
 
 ```powershell
-# 1) 拉取依赖（CefSharp 87.1.132 + CEF 87 + VC++ x86 运行库，x86；下载到 libs\，不进仓库）
+# 1) 拉取依赖（CefSharp 87.1.132 + CEF 87 + VC++ x86 运行库；下载到 libs\，除 Flash 外不进仓库）
 powershell -ExecutionPolicy Bypass -File tools\fetch-deps.ps1
 
 # 2) 编译内嵌的加速模块（需要 Python：pip install ziglang）
@@ -117,7 +126,7 @@ powershell -ExecutionPolicy Bypass -File tools\package-portable.ps1
 
 新增源文件时，往 `build/sources.rsp` 里加一行即可（路径用反斜杠）。便携包内容为：`DDTDesktop.exe` + CefSharp 运行时 + CEF 87 二进制 + `flash/pepflashplayer.dll` + VC++ 运行库 + 使用说明，解压即玩。
 
-> Flash 本体不进仓库（`libs/` 被忽略）。本地构建需自备 `libs\flash\pepflashplayer.dll`；CI 构建时在仓库 Secret 里配置 `DDT_FLASH_URL`（直链该 DLL），`fetch-deps.ps1` 会自动下载。
+> Flash 随仓库分发（`libs\flash\pepflashplayer.dll` 已入库），CI 不再依赖 Secret；`fetch-deps.ps1` 检测到文件已存在时不会重复下载。
 
 ### 单文件构建
 
@@ -139,7 +148,9 @@ git tag v0.8.0
 git push origin v0.8.0
 ```
 
-流程：Windows runner 上 `fetch-deps.ps1` 装依赖 → zig 编译 `speedhook32.dll` → csc 编译 exe → `package-portable.ps1` 打 zip → 挂到 GitHub Release（自动生成更新说明），同时在 Actions 里留一份 artifact。也可以在 Actions 页面手动触发（`workflow_dispatch`），手动运行只上传 artifact、不建 Release。
+流程：Windows runner 上 `fetch-deps.ps1` 装依赖 → zig 编译 `speedhook32.dll` → csc 编译 exe → `package-portable.ps1` 打 zip → `build-single-exe.ps1` 出单文件版 → 两个产物一起挂到 GitHub Release，同时在 Actions 里留一份 artifact。也可以在 Actions 页面手动触发（`workflow_dispatch`），手动运行只上传 artifact、不建 Release。
+
+Release 说明里固定写永久下载直链：`https://ddt-update.orange-trees.com/latest`（由 `update-worker` 提供，始终指向 R2 中的最新版）。
 
 > 版本号只改 `src/DDTDesktop/AppInfo.cs` 里的 `Version`，zip 文件名会自动跟随；tag 名建议与之一致。
 

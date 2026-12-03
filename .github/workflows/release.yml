@@ -20,11 +20,8 @@ jobs:
       - name: 检出代码
         uses: actions/checkout@v4
 
-      - name: 拉取构建依赖（CefSharp 87 / CEF 87 / VC++ 运行库 / Flash）
+      - name: 拉取构建依赖（CefSharp 87 / CEF 87 / VC++ 运行库）
         shell: pwsh
-        # Flash 不在仓库里：在仓库 Secrets 里配置 DDT_FLASH_URL（直链一个 pepflashplayer.dll）
-        env:
-          DDT_FLASH_URL: ${{ secrets.DDT_FLASH_URL }}
         run: ./tools/fetch-deps.ps1
 
       - name: 准备 Python + Zig（编译 speedhook32.dll）
@@ -52,28 +49,37 @@ jobs:
         shell: pwsh
         run: ./tools/package-portable.ps1
 
+      - name: 构建单文件版（内嵌 Flash + VC++ 运行库）
+        shell: pwsh
+        run: |
+          ./tools/build-single-exe.ps1
+          $ver = (Select-String -Path src/DDTDesktop/AppInfo.cs -Pattern 'Version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+          Copy-Item dist/release/BetterDDTDesktop.exe "dist/release/BetterDDTDesktop-v$ver.exe" -Force
+
       - name: 上传工作流产物（手动运行时也能下载）
         uses: actions/upload-artifact@v4
         with:
-          name: portable-zip
-          path: dist/release/*.zip
+          name: release-packages
+          path: |
+            dist/release/*.zip
+            dist/release/BetterDDTDesktop-v*.exe
           if-no-files-found: error
 
       - name: 发布到 GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/release/*.zip
+          files: |
+            dist/release/*.zip
+            dist/release/BetterDDTDesktop-v*.exe
           generate_release_notes: true
           body: |
-            ## 免安装版（开箱即用）
+            ## 下载（开箱即用）
 
-            下载 `BetterDDTDesktop-*-portable.zip`，解压后双击 `DDTDesktop.exe`。
+            - 单文件版：本页附件 `BetterDDTDesktop-v*.exe`，双击即用
+            - 免安装便携包：本页附件 `BetterDDTDesktop-*-portable.zip`，解压后双击 `DDTDesktop.exe`
+            - **永久最新版直链**：https://ddt-update.orange-trees.com/latest
 
-            已内置：
-            - 32 位 PPAPI Flash 26.0.0.151（`flash/pepflashplayer.dll`）
-            - VC++ 2015-2022 x86 运行库（应用本地部署，无需安装）
-
-            仅需 .NET Framework 4.8（Windows 10 1903+ / Windows 11 自带）。
+            已内置 32 位 PPAPI Flash 26.0.0.151 与 VC++ 2015-2022 x86 运行库，仅需 .NET Framework 4.8（Windows 10 1903+ / Windows 11 自带）。
 
             第三方非官方客户端，与游戏运营方无关，使用有账号风险，请自行评估。
