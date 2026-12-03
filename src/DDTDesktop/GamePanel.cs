@@ -244,10 +244,10 @@ namespace DDTDesktop
         /// <summary>用户手动静音状态（标签内音量按钮控制）</summary>
         public bool ManualMuted;
 
-        /// <summary>回合开始时的行为（托管面板每账号选择）；FollowGlobal = 跟随设置里的全局开关</summary>
+        /// <summary>回合开始时的行为（托管面板每账号选择）；FollowGlobal 仅保留用于旧配置兼容，UI 已移除</summary>
         public enum TurnBehavior { FollowGlobal = 0, SwitchTab = 1, AutoPass = 2, AutoBury = 3, None = 9 }
 
-        public TurnBehavior Turn = TurnBehavior.FollowGlobal;
+        public TurnBehavior Turn = TurnBehavior.SwitchTab;
 
         /// <summary>自动P（由 Turn 派生）</summary>
         public bool AutoPass { get { return Turn == TurnBehavior.AutoPass; } }

@@ -150,6 +150,13 @@ namespace DDTDesktop
         readonly StyleTags _turn = new StyleTags();
         readonly SelectBox _speed = new SelectBox();
         static readonly double[] Speeds = { 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0 };
+        // 选项顺序固定，不能再用枚举值当下标（FollowGlobal 已移除）
+        static readonly GamePanel.TurnBehavior[] TurnOptions =
+        {
+            GamePanel.TurnBehavior.SwitchTab,
+            GamePanel.TurnBehavior.AutoPass,
+            GamePanel.TurnBehavior.AutoBury,
+        };
 
         bool _hot;
 
@@ -177,11 +184,16 @@ namespace DDTDesktop
             // 回合开始时的动作：做成标签切换（比下拉更直观）
             _turn.BackColor = Theme.Card;
             _turn.ChipBack = Theme.Panel;
-            _turn.SetItems(new[] { "跟随全局", "切屏", "自动 pass", "1+2 自埋" },
-                           e.Panel == null ? "跟随全局" : TurnLabel(e.Panel.Turn));
+            // 旧配置里的「跟随全局」迁移为「切屏」：托管窗口打开后，行内选择即为最终行为
+            var curBeh = e.Panel == null ? GamePanel.TurnBehavior.SwitchTab : e.Panel.Turn;
+            if (curBeh == GamePanel.TurnBehavior.FollowGlobal || curBeh == GamePanel.TurnBehavior.None)
+                curBeh = GamePanel.TurnBehavior.SwitchTab;
+            if (e.Panel != null) e.Panel.Turn = curBeh;
+            _turn.SetItems(new[] { "切屏", "自动 pass", "1+2 自埋" }, TurnLabel(curBeh));
             _turn.SelectedChanged += delegate
             {
-                if (Entry.Panel != null) Entry.Panel.Turn = (GamePanel.TurnBehavior)_turn.SelectedIndex;
+                if (Entry.Panel != null && _turn.SelectedIndex >= 0 && _turn.SelectedIndex < TurnOptions.Length)
+                    Entry.Panel.Turn = TurnOptions[_turn.SelectedIndex];
                 if (Toggled != null) Toggled(this, EventArgs.Empty);
             };
             Controls.Add(_turn);
@@ -240,7 +252,7 @@ namespace DDTDesktop
         {
             switch (t)
             {
-                case GamePanel.TurnBehavior.FollowGlobal: return "跟随全局";
+                case GamePanel.TurnBehavior.FollowGlobal: return "切屏";
                 case GamePanel.TurnBehavior.AutoPass: return "自动 pass";
                 case GamePanel.TurnBehavior.AutoBury: return "1+2 自埋";
                 default: return "切屏";

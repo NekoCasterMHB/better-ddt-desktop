@@ -134,9 +134,11 @@ namespace DDTDesktop
             float ih = Dpi.S(16);
             Icons.Draw(g, Icons.Kind.Gamepad,
                 new RectangleF(Dpi.S(9), (Height - ih) / 2f, ih, ih), fg, 1f);
-            using (var tf = new Font("Microsoft YaHei UI", 8.5F, FontStyle.Bold))
-            using (var tb = new SolidBrush(fg))
-                g.DrawString(Label, tf, tb, Dpi.S(30), (Height - tf.Height) / 2f - 1);
+            // 用 GDI TextRenderer（ClearType）而不是 GDI+ DrawString，否则小字号中文会发虚
+            var tf = Theme.GetFont("Microsoft YaHei UI", 8.5F, FontStyle.Bold);
+            TextRenderer.DrawText(g, Label, tf,
+                new Rectangle(Dpi.S(30), 0, Math.Max(1, Width - Dpi.S(34)), Height), fg,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
         }
     }
 

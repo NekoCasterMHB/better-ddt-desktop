@@ -9,7 +9,7 @@ namespace DDTDesktop
         /// <summary>中文名（关于页副标题、免责声明等处用）</summary>
         public const string DisplayNameCn = "更好的弹弹堂登陆器";
 
-        public const string Version = "0.11.28";
+        public const string Version = "0.11.29";
 
         /// <summary>一句话定位</summary>
         public const string Tagline = "更好的弹弹堂登陆器 · 多开免手切，轮到谁出手自动切号";

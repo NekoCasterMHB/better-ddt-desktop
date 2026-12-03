@@ -721,11 +721,18 @@ namespace DDTDesktop
 
             // 去重全部交给 GamePanel 的 latch（一次出手只触发一次，标题复位后重新武装）
 
-            // 优先级：多开助手里给这个账号单独选的 > 设置里的全局开关
-            //   账号选了「跟随全局」或托管工具没打开 → 用全局开关决定（开=切屏，关=什么都不做）
+            // 优先级：托管工具打开时，行内选择强制覆盖全局开关；关闭时才回落到全局设置
             var beh = gp.Turn;
-            if (!IsToolOpen(ToolPass) || beh == GamePanel.TurnBehavior.FollowGlobal)
+            if (IsToolOpen(ToolPass))
+            {
+                // 旧配置/默认值里的 FollowGlobal 视为「切屏」
+                if (beh == GamePanel.TurnBehavior.FollowGlobal || beh == GamePanel.TurnBehavior.None)
+                    beh = GamePanel.TurnBehavior.SwitchTab;
+            }
+            else
+            {
                 beh = Settings.Current.AutoSwitchOnTurn ? GamePanel.TurnBehavior.SwitchTab : GamePanel.TurnBehavior.None;
+            }
             if (beh == GamePanel.TurnBehavior.None) return;
 
             // 1+2 自埋

@@ -131,7 +131,7 @@ namespace DDTDesktop
 
             _speedBtn.Visible = false;                    // 全局倍速已废弃
             _assistBtn.Font = new Font("Microsoft YaHei UI", 8.5F, FontStyle.Bold);
-            _assistBtn.Size = new Size(Dpi.S(86), Dpi.S(28));
+            _assistBtn.Size = new Size(Dpi.S(96), Dpi.S(28));
             _assistBtn.BackColor = Theme.Accent;
             _assistBtn.ForeColor = Color.White;
             _assistBtn.FlatAppearance.MouseOverBackColor = Theme.AccentHover;
