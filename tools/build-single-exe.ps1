@@ -1,4 +1,4 @@
-﻿# 打包成单文件 exe：CEF/CefSharp/Flash 全部内嵌，首次启动释放到 %LOCALAPPDATA%
+﻿# 打包成单文件 exe：CEF/CefSharp/Flash/VC++ 运行库全部内嵌，首次启动释放到 %LOCALAPPDATA%
 # 用法: powershell -ExecutionPolicy Bypass -File tools\build-single-exe.ps1 [-NoFlash]
 param(
     [string]$Root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path,
@@ -58,7 +58,7 @@ try {
     $exeMB = [math]::Round((Get-Item $out).Length / 1MB, 1)
     Write-Host ""
     Write-Host "单文件已生成: $out ($exeMB MB)"
-    if ($NoFlash) { Write-Host "（未内嵌 Flash，需要手动放到 %LOCALAPPDATA%\BetterDDTDesktop\runtime\<版本>\flash\）" }
+    if ($NoFlash) { Write-Host "（未内嵌 Flash，需要手动放到 %LOCALAPPDATA%\BetterDDTDesktop\runtime\current\flash\）" }
 }
 finally {
     Pop-Location

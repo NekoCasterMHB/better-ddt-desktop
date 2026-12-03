@@ -12,6 +12,9 @@
 
 const EXE_PREFIX = "BetterDDTDesktop-";
 const META_KEY = "meta/latest.json";
+// Android 端：同一 Worker，路径 /android/* 区分，R2 前缀 android/
+const ANDROID_APK_PREFIX = "android/BetterDDT-android-";
+const ANDROID_META_KEY = "android/meta/latest.json";
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data, null, 2), {
@@ -30,6 +33,26 @@ async function readMeta(env) {
   try { return await obj.json(); } catch { return { version: "", url: "", key: "", notes: "", publishedAt: "" }; }
 }
 
+async function readMetaKey(env, key) {
+  const obj = await env.BUCKET.get(key);
+  if (!obj) return { version: "", url: "", key: "", notes: "", publishedAt: "" };
+  try { return await obj.json(); } catch { return { version: "", url: "", key: "", notes: "", publishedAt: "" }; }
+}
+
+function apkKey(version) {
+  return ANDROID_APK_PREFIX + "v" + String(version).replace(/^v/, "") + ".apk";
+}
+
+function apkResponse(obj, key) {
+  return new Response(obj.body, {
+    headers: {
+      "Content-Type": "application/vnd.android.package-archive",
+      "Content-Disposition": 'attachment; filename="' + key + '"',
+      "Content-Length": String(obj.size),
+    },
+  });
+}
+
 function authorized(request, env) {
   const token = request.headers.get("X-Upload-Token") || "";
   return token.length > 0 && token === (env.UPLOADER_TOKEN || "");
@@ -43,6 +66,78 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, "") || "/";
+
+    // ---------- Android 端（路径区分，与桌面端共用同一 Worker / R2 桶） ----------
+    if (request.method === "GET" && path === "/android/version") {
+      const meta = await readMetaKey(env, ANDROID_META_KEY);
+      return json({
+        version: meta.version,
+        url: meta.url,
+        notes: meta.notes,
+        publishedAt: meta.publishedAt,
+      });
+    }
+
+    if (request.method === "GET" && (path === "/android/download" || path === "/android/download/latest")) {
+      const meta = await readMetaKey(env, ANDROID_META_KEY);
+      if (meta.key) {
+        const obj = await env.BUCKET.get(meta.key);
+        if (obj) return apkResponse(obj, meta.key);
+      }
+      if (meta.url) return Response.redirect(meta.url, 302);
+      return json({ error: "没有可用的 Android 版本" }, 404);
+    }
+
+    if (request.method === "GET" && path.startsWith("/android/download/")) {
+      const v = path.split("/")[3];
+      const key = apkKey(v);
+      const obj = await env.BUCKET.get(key);
+      if (!obj) return json({ error: "版本不存在: " + v }, 404);
+      return apkResponse(obj, key);
+    }
+
+    if (request.method === "PUT" && (path === "/android/upload" || path === "/android/release")) {
+      if (!authorized(request, env)) return json({ error: "token 无效" }, 401);
+
+      if (path === "/android/upload") {
+        const version = (url.searchParams.get("v") || "").replace(/^v/, "");
+        const notes = url.searchParams.get("notes") || "";
+        if (!version) return json({ error: "缺少 ?v=版本号" }, 400);
+        const key = apkKey(version);
+        const body = await request.arrayBuffer();
+        if (body.byteLength < 1024) return json({ error: "请求体不像安装包（太小）" }, 400);
+        await env.BUCKET.put(key, body, {
+          httpMetadata: { contentType: "application/vnd.android.package-archive" },
+        });
+        const meta = {
+          version,
+          url: url.origin + "/android/download/" + version,
+          key,
+          notes,
+          publishedAt: new Date().toISOString(),
+        };
+        await env.BUCKET.put(ANDROID_META_KEY, JSON.stringify(meta), {
+          httpMetadata: { contentType: "application/json" },
+        });
+        return json({ ok: true, meta });
+      }
+
+      let body;
+      try { body = await request.json(); }
+      catch { return json({ error: "body 不是 JSON" }, 400); }
+      if (!body.version) return json({ error: "缺少 version" }, 400);
+      const meta = {
+        version: String(body.version).replace(/^v/, ""),
+        url: body.url || (url.origin + "/android/download/" + String(body.version).replace(/^v/, "")),
+        key: body.key || "",
+        notes: body.notes || "",
+        publishedAt: new Date().toISOString(),
+      };
+      await env.BUCKET.put(ANDROID_META_KEY, JSON.stringify(meta), {
+        httpMetadata: { contentType: "application/json" },
+      });
+      return json({ ok: true, meta });
+    }
 
     // ---------- 公开接口 ----------
     if (request.method === "GET" && path === "/version") {

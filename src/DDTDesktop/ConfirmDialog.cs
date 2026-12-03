@@ -1,4 +1,4 @@
-// 深色风格自定义确认框（替代系统 MessageBox / 页面原生 JS 弹窗）
+﻿// 深色风格自定义确认框（替代系统 MessageBox / 页面原生 JS 弹窗）
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -55,6 +55,7 @@ namespace DDTDesktop
             Controls.Add(cancel);
             AcceptButton = ok;
             CancelButton = cancel;
+            Dpi.Layout(this, true);
         }
 
         /// <summary>弹出确认框：确定=true，取消=false</summary>
@@ -68,15 +69,16 @@ namespace DDTDesktop
         {
             base.OnPaint(e);
             var g = e.Graphics;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             using (var pen = new Pen(Theme.Border, 1))
                 g.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
             using (var b = new SolidBrush(Theme.TextMain))
-                g.DrawString(Text, new Font("Segoe UI", 11F, FontStyle.Bold), b, 20, 18);
+                g.DrawString(Text, Theme.GetFont("Segoe UI", 11F, FontStyle.Bold), b, Dpi.S(20), Dpi.S(18));
             using (var b = new SolidBrush(Theme.TextDim))
             {
-                var rect = new RectangleF(20, 56, Width - 40, 52);
-                g.DrawString(_message, new Font("Segoe UI", 9.5F), b, rect);
+                var rect = new RectangleF(Dpi.S(20), Dpi.S(56), Width - Dpi.S(40), Dpi.S(52));
+                g.DrawString(_message, Theme.GetFont("Segoe UI", 9.5F), b, rect);
             }
         }
 

@@ -100,13 +100,17 @@ namespace DDTDesktop
             {
                 if (!File.Exists(Path.Combine(rt, "libcef.dll")))
                 {
+                    // 上次解压中断留下的残缺目录：删掉即可，不能要求 moved == true。
+                    // 若删除也失败（被占用），说明确实没法覆盖，再抛错。
                     try { Directory.Delete(rt, true); } catch { }
+                    if (Directory.Exists(rt))
+                        throw new IOException("运行库目录被占用，暂时无法覆盖");
                 }
                 else
                 {
                     try { Directory.Move(rt, old); moved = true; } catch { }
+                    if (!moved) throw new IOException("运行库目录被占用，暂时无法覆盖");
                 }
-                if (!moved) throw new IOException("运行库目录被占用，暂时无法覆盖");
             }
 
             try { Directory.Move(tmp, rt); }

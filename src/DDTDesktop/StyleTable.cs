@@ -1,4 +1,4 @@
-// 打法表格：列表头「打法 / 角度 / 力度」，实时按当前屏距、风力、高差算好；
+﻿// 打法表格：列表头「打法 / 角度 / 力度」，实时按当前屏距、风力、高差算好；
 // 最后一行「自定义」可以直接输入角度（>90 视为反向抛）。
 using System;
 using System.Drawing;
@@ -16,7 +16,7 @@ namespace DDTDesktop
 
         public const string CustomName = "自定义";
 
-        readonly TextBox _custom = new TextBox();
+        readonly TextBox _custom = new DarkTextBox();
         int _hover = -1;
 
         const int RowH = 18;
@@ -35,7 +35,6 @@ namespace DDTDesktop
 
             _custom.MaxLength = 3;
             _custom.TextAlign = HorizontalAlignment.Center;
-            _custom.BorderStyle = BorderStyle.FixedSingle;
             _custom.Font = new Font("Segoe UI", 8.5F);
             _custom.BackColor = Theme.Card;
             _custom.ForeColor = Theme.TextMain;
@@ -123,9 +122,9 @@ namespace DDTDesktop
             using (var f = new Font("Microsoft YaHei UI", 7.5F))
             {
                 g.DrawString("打法", f, b, 8, 3);
-                var mid = new StringFormat { Alignment = StringAlignment.Center };
+                var mid = Theme.SfCenter;
                 g.DrawString("角度", f, b, new RectangleF(Width - 96, 3, 56, 14), mid);
-                var far = new StringFormat { Alignment = StringAlignment.Far };
+                var far = Theme.SfFar;
                 g.DrawString("力度", f, b, new RectangleF(0, 3, Width - 8, 14), far);
             }
             using (var pen = new Pen(Theme.Border))
@@ -146,7 +145,7 @@ namespace DDTDesktop
                 g.DrawString(CustomName, f, b, 8, cy + 2);
                 string ptxt = (Powers.Length > Styles.Length && Powers[Styles.Length] > 0)
                     ? Math.Round(Powers[Styles.Length]).ToString() : "—";
-                var far = new StringFormat { Alignment = StringAlignment.Far };
+                var far = Theme.SfFar;
                 g.DrawString(ptxt, f, b, new RectangleF(0, cy + 2, Width - 8, RowH), far);
             }
         }
@@ -164,11 +163,11 @@ namespace DDTDesktop
                 g.DrawString(name, f, b, 8, y + 2);
 
                 string atxt = (i < Angles.Length && Angles[i] != 0) ? Math.Round(Angles[i]) + "°" : "—";
-                var mid = new StringFormat { Alignment = StringAlignment.Center };
+                var mid = Theme.SfCenter;
                 g.DrawString(atxt, f, b, new RectangleF(Width - 96, y + 2, 56, RowH), mid);
 
                 string ptxt = (i < Powers.Length && Powers[i] > 0) ? Math.Round(Powers[i]).ToString() : "—";
-                var far = new StringFormat { Alignment = StringAlignment.Far };
+                var far = Theme.SfFar;
                 g.DrawString(ptxt, f, b, new RectangleF(0, y + 2, Width - 8, RowH), far);
             }
         }

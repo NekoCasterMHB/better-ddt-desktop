@@ -15,12 +15,12 @@ namespace DDTDesktop
         // 与原版登录器一致的渠道列表
         static readonly string[] Platforms = { "7road", "7road经典", "4399", "7k7k" };
 
-        readonly ComboBox _platBox = new ComboBox();
-        readonly TextBox _userBox = new TextBox();
-        readonly TextBox _passBox = new TextBox();
-        readonly ComboBox _serverBox = new ComboBox();
-        readonly TextBox _noteBox = new TextBox();
-        readonly Button _passEye = new Button();
+        readonly ComboBox _platBox = new DarkComboBox();
+        readonly TextBox _userBox = new DarkTextBox();
+        readonly TextBox _passBox = new DarkTextBox();
+        readonly ComboBox _serverBox = new DarkComboBox();
+        readonly TextBox _noteBox = new DarkTextBox();
+        readonly IconGlyphButton _passEye = new IconGlyphButton { Kind = Icons.Kind.Eye };
         readonly Button _checkBtn = new Button();
         readonly Label _status = new Label();      // 第一步：检测结果
         readonly Label _errLabel = new Label();    // 第二步：保存校验
@@ -88,11 +88,9 @@ namespace DDTDesktop
             _passEye.SetBounds(FieldX + FieldW - 30, _passBox.Top + (_passBox.Height - 22) / 2, 24, 22);
             _passEye.FlatStyle = FlatStyle.Flat;
             _passEye.FlatAppearance.BorderSize = 0;
-            _passEye.FlatAppearance.MouseOverBackColor = Color.FromArgb(232, 236, 244);
-            _passEye.BackColor = Color.White;
-            _passEye.ForeColor = Color.FromArgb(120, 124, 140);
-            _passEye.Font = new Font("Segoe MDL2 Assets", 10F);
-            _passEye.Text = "\uE7B3";
+            _passEye.FlatAppearance.MouseOverBackColor = Theme.CardHover;
+            _passEye.BackColor = Theme.Card;
+            _passEye.ForeColor = Theme.TextDim;
             _passEye.Cursor = Cursors.Hand;
             _passEye.Click += delegate { TogglePassword(); };
             _step1.Controls.Add(_passEye);
@@ -196,6 +194,7 @@ namespace DDTDesktop
                 _serverBox.Text = "1区";
                 ShowStep(1);
             }
+            Dpi.Layout(this, true);   // 非游戏区按系统 DPI 整体放大
         }
 
         void ShowStep(int n)
@@ -336,7 +335,8 @@ namespace DDTDesktop
         {
             _passwordVisible = !_passwordVisible;
             _passBox.UseSystemPasswordChar = !_passwordVisible;
-            _passEye.Text = _passwordVisible ? "\uED1A" : "\uE7B3";
+            _passEye.Kind = _passwordVisible ? Icons.Kind.EyeOff : Icons.Kind.Eye;
+            _passEye.Invalidate();
         }
 
         void Save()
@@ -388,9 +388,9 @@ namespace DDTDesktop
         {
             var g = e.Graphics;
             using (var b = new SolidBrush(Theme.TextMain))
-                g.DrawString(_title, new Font("Segoe UI", 13F, FontStyle.Bold), b, 28, 20);
+                g.DrawString(_title, Theme.GetFont("Segoe UI", 13F, FontStyle.Bold), b, Dpi.S(28), Dpi.S(20));
             using (var b = new SolidBrush(Theme.TextDim))
-                g.DrawString(stepText, new Font("Segoe UI", 9F), b, 28, 42);
+                g.DrawString(stepText, Theme.GetFont("Segoe UI", 9F), b, Dpi.S(28), Dpi.S(42));
         }
 
         protected override void OnPaint(PaintEventArgs e)

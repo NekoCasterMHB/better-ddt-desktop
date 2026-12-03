@@ -56,15 +56,14 @@ namespace DDTDesktop
 
         public event EventHandler MoreClicked;
 
-        const string ICON_MORE = "\uE712"; // Segoe MDL2 More
 
         public AccountCard(Account a)
         {
             Data = a;
-            Size = new Size(182, 114);
+            Size = new Size(Dpi.S(182), Dpi.S(114));
             BackColor = Theme.Card;
             Cursor = Cursors.Hand;
-            Margin = new Padding(0, 0, 6, 6);
+            Margin = new Padding(0, 0, Dpi.S(6), Dpi.S(6));
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
             MouseEnter += delegate { _hover = true; Invalidate(); };
             MouseLeave += delegate { _hover = false; _hoverMore = false; Invalidate(); };
@@ -72,7 +71,7 @@ namespace DDTDesktop
 
         Rectangle MoreRect
         {
-            get { return new Rectangle(Width - 32, 6, 26, 24); }
+            get { return new Rectangle(Width - Dpi.S(32), Dpi.S(6), Dpi.S(26), Dpi.S(24)); }
         }
 
         public void SetSelected(bool sel)
@@ -107,55 +106,72 @@ namespace DDTDesktop
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             var bg = _hover ? Theme.CardHover : Theme.Card;
             Theme.FillRounded(g, new RectangleF(0, 0, Width - 1, Height - 1), 10, bg);
             if (Selected)
                 Theme.DrawRounded(g, new RectangleF(0, 0, Width - 1, Height - 1), 10, Theme.Accent, 2);
 
-            var sfEllipsis = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
+            var sfEllipsis = Theme.SfEllipsis;
+            var fBold = Theme.GetFont("Segoe UI", 10F, FontStyle.Bold);
+            var fSmall = Theme.GetFont("Segoe UI", 8.5F);
+            var fSmallBold = Theme.GetFont("Segoe UI", 8.5F, FontStyle.Bold);
 
             using (var b = new SolidBrush(Theme.TextMain))
-                g.DrawString(Data.User, new Font("Segoe UI", 10F, FontStyle.Bold), b,
-                    new RectangleF(12, 10, Width - 44, 22), sfEllipsis);
-            using (var b = new SolidBrush(Theme.TextDim))
-                g.DrawString(Data.Platform + " · " + Servers.NameOfId(Data.ServerId), new Font("Segoe UI", 8.5F), b,
-                    new RectangleF(12, 36, Width - 24, 20), sfEllipsis);
+                g.DrawString(Data.User, fBold, b,
+                    new RectangleF(Dpi.S(12), Dpi.S(10), Width - Dpi.S(44), Dpi.S(22)), sfEllipsis);
+            // 渠道 / 区服：紧凑 pill 徽章，弱化为辅助信息
+            float pillX = Pill(g, Dpi.S(12), Dpi.S(37), Data.Platform, fSmall);
+            Pill(g, pillX + Dpi.S(4), Dpi.S(37), Servers.NameOfId(Data.ServerId), fSmall);
             if (!string.IsNullOrEmpty(Data.Note))
             {
                 using (var b = new SolidBrush(Theme.Ok))
-                    g.DrawString(Data.Note, new Font("Segoe UI", 8.5F), b,
-                        new RectangleF(12, 58, Width - 24, 20), sfEllipsis);
+                    g.DrawString(Data.Note, fSmall, b,
+                        new RectangleF(Dpi.S(12), Dpi.S(58), Width - Dpi.S(24), Dpi.S(20)), sfEllipsis);
             }
             if (Starting)
             {
                 using (var b = new SolidBrush(Theme.AccentHover))
-                    g.DrawString("启动中…", new Font("Segoe UI", 8.5F, FontStyle.Bold), b,
-                        new RectangleF(12, 84, Width - 24, 20), sfEllipsis);
+                    g.DrawString("启动中…", fSmallBold, b,
+                        new RectangleF(Dpi.S(12), Dpi.S(84), Width - Dpi.S(24), Dpi.S(20)), sfEllipsis);
             }
             else if (Online)
             {
                 using (var b = new SolidBrush(Theme.Ok))
                 {
-                    g.FillEllipse(b, 12, 90, 7, 7);
-                    g.DrawString("在线中", new Font("Segoe UI", 8.5F, FontStyle.Bold), b,
-                        new RectangleF(25, 84, Width - 37, 20), sfEllipsis);
+                    g.FillEllipse(b, Dpi.S(12), Dpi.S(90), Dpi.S(7), Dpi.S(7));
+                    g.DrawString("在线中", fSmallBold, b,
+                        new RectangleF(Dpi.S(25), Dpi.S(84), Width - Dpi.S(37), Dpi.S(20)), sfEllipsis);
                 }
             }
             else
             {
                 string last = Data.LastUsed == "" ? "未登录过" : "上次登录 " + Data.LastUsed;
-                using (var b = new SolidBrush(Data.LastUsed == "" ? Theme.TextDim : Theme.AccentHover))
-                    g.DrawString(last, new Font("Segoe UI", 8.5F), b,
-                        new RectangleF(12, 84, Width - 24, 20), sfEllipsis);
+                using (var b = new SolidBrush(Theme.TextDim))
+                    g.DrawString(last, fSmall, b,
+                        new RectangleF(Dpi.S(12), Dpi.S(84), Width - Dpi.S(24), Dpi.S(20)), sfEllipsis);
             }
 
-            // 右上角「⋯」
-            using (var b = new SolidBrush(_hoverMore ? Theme.TextMain : Theme.TextDim))
-            {
-                var sfCenter = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-                g.DrawString(ICON_MORE, new Font("Segoe MDL2 Assets", 11F), b, MoreRect, sfCenter);
-            }
+            // 右上角「⋯」（矢量绘制）
+            Icons.Draw(g, Icons.Kind.More, MoreRect,
+                _hoverMore ? Theme.TextMain : Theme.TextDim, 1f);
+        }
+
+        /// <summary>画一个小 pill 徽章，返回右边缘 X</summary>
+        float Pill(Graphics g, float x, float y, string text, Font f)
+        {
+            if (string.IsNullOrEmpty(text)) return x;
+            var sz = g.MeasureString(text, f);
+            float max = Width - x - Dpi.S(46);
+            if (max < Dpi.S(14)) return x;
+            float w = Math.Min(sz.Width + Dpi.S(10), max);
+            var r = new RectangleF(x, y, w, Dpi.S(18));
+            Theme.FillRounded(g, r, Dpi.SF(9f), Theme.CardHover);
+            Theme.DrawRounded(g, r, Dpi.SF(9f), Theme.Border, 1f);
+            using (var b = new SolidBrush(Theme.TextDim))
+                g.DrawString(text, f, b, new RectangleF(x + Dpi.S(5), y, Math.Max(Dpi.S(4), w - Dpi.S(10)), Dpi.S(18)), Theme.SfEllipsisCenter);
+            return x + w;
         }
     }
 
@@ -168,7 +184,7 @@ namespace DDTDesktop
         public FilterButton(string text)
         {
             Text = text;
-            Size = new Size(88, 32);
+            Size = new Size(Dpi.S(88), Dpi.S(32));
             Cursor = Cursors.Hand;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer
                    | ControlStyles.UserPaint | ControlStyles.Selectable, true);
@@ -209,10 +225,10 @@ namespace DDTDesktop
 
         public AddCard()
         {
-            Size = new Size(182, 114);
+            Size = new Size(Dpi.S(182), Dpi.S(114));
             BackColor = Theme.Card;
             Cursor = Cursors.Hand;
-            Margin = new Padding(0, 0, 6, 6);
+            Margin = new Padding(0, 0, Dpi.S(6), Dpi.S(6));
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
             MouseEnter += delegate { _hover = true; Invalidate(); };
             MouseLeave += delegate { _hover = false; Invalidate(); };
@@ -226,11 +242,11 @@ namespace DDTDesktop
             Theme.FillRounded(g, new RectangleF(0, 0, Width - 1, Height - 1), 10,
                 _hover ? Theme.CardHover : Theme.Card);
             Theme.DrawRounded(g, new RectangleF(0, 0, Width - 1, Height - 1), 10, Theme.Border, 1);
-            var plusFont = new Font("Segoe UI", 22F);
-            var textFont = new Font("Segoe UI", 9F);
+            var plusFont = Theme.GetFont("Segoe UI", 22F);
+            var textFont = Theme.GetFont("Segoe UI", 9F);
             Size plusSize = TextRenderer.MeasureText("+", plusFont);
             Size textSize = TextRenderer.MeasureText("添加账号", textFont);
-            const int gap = 6;
+            int gap = Dpi.S(6);
             int totalH = plusSize.Height + gap + textSize.Height;
             int top = (Height - totalH) / 2;
             Color fg = _hover ? Theme.TextMain : Theme.TextDim;
@@ -245,13 +261,21 @@ namespace DDTDesktop
 
     public class LoginPanel : Panel
     {
+        [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, string lParam);
+
         public event EventHandler<LoginSuccessArgs> LoginSuccess;
 
         /// <summary>卡片菜单「清空缓存」（MainForm 注入：负责二次确认和删除）</summary>
         public event Action<Account> ClearCacheRequested;
 
-        /// <summary>返回当前在线的账号列表（MainForm 注入）</summary>
+        /// <summary>返回当前在线的账号键列表（"Platform|User"，MainForm 注入）</summary>
         public Func<System.Collections.Generic.IEnumerable<string>> OnlineProvider;
+
+        /// <summary>双击一个已在线账号时请求 MainForm 切到对应标签</summary>
+        public event Action<Account> SwitchToAccountRequested;
+
+        static string AccountKey(Account a) { return a.Platform + "|" + a.User; }
 
         readonly List<Account> _accounts = new List<Account>();
         readonly List<AccountCard> _cards = new List<AccountCard>();
@@ -259,26 +283,24 @@ namespace DDTDesktop
         int _selectedIdx = -1;
         string _channel = "全部";
 
-        readonly Label _wsIcon = new Label();
+        readonly IconView _wsIcon = new IconView { Kind = Icons.Kind.Home, ForeColor = Theme.TextMain };
         readonly Label _wsTitle = new Label();
         readonly Label _countLabel = new Label();
-        readonly CheckBox _muteNew = new CheckBox();
+        readonly CheckBox _muteNew = new DarkCheckBox();
         readonly FlowLayoutPanel _chanFlow = new FlowLayoutPanel();
         readonly FilterButton[] _chanBtns;
         readonly FlowLayoutPanel _cardsFlow = new FlowLayoutPanel();
         readonly Label _status = new Label();
         readonly Label _hint = new Label();
         readonly AddCard _addCard = new AddCard();
+        readonly DarkTextBox _search = new DarkTextBox();
 
         public LoginPanel()
         {
             Dock = DockStyle.Fill;
             BackColor = Theme.Bg;
 
-            _wsIcon.Text = "\uE80F"; // MDL2 Home
-            _wsIcon.Font = new Font("Segoe MDL2 Assets", 14F);
-            _wsIcon.ForeColor = Theme.TextMain;
-            _wsIcon.AutoSize = true;
+            _wsIcon.Size = new Size(Dpi.S(22), Dpi.S(22));
             Controls.Add(_wsIcon);
 
             _wsTitle.Text = "账号列表";
@@ -334,13 +356,26 @@ namespace DDTDesktop
             _cardsFlow.FlowDirection = FlowDirection.LeftToRight;
             _cardsFlow.WrapContents = true;
             _cardsFlow.AutoScroll = true;
+            DarkControls.DarkenScrollbar(_cardsFlow);
             Controls.Add(_cardsFlow);
+
+            // 账号搜索（按账号/备注过滤）
+            _search.Font = new Font("Segoe UI", 9.5F);
+            _search.TextChanged += delegate { RefreshCards(); };
+            Controls.Add(_search);
+            _search.BringToFront();
+            try
+            {
+                // EM_SETCUEBANNER：输入框内灰色提示（不占用 Text）
+                SendMessage(_search.Handle, 0x1501, (IntPtr)1, "搜索账号 / 备注 / 渠道");
+            }
+            catch { }
 
             _status.Font = new Font("Segoe UI", 9.5F);
             _status.ForeColor = Theme.Ok;
             Controls.Add(_status);
 
-            _hint.Text = "双击卡片登录 · ⋯ 编辑/删除";
+            _hint.Text = "双击卡片登录 · ⋯ 或右键编辑/删除";
             _hint.ForeColor = Theme.TextDim;
             _hint.Font = new Font("Segoe UI", 8.5F);
             _hint.TextAlign = ContentAlignment.MiddleLeft;
@@ -363,19 +398,21 @@ namespace DDTDesktop
         {
             int w = ClientSize.Width;
             int h = ClientSize.Height;
-            const int footH = 34;
+            int footH = Dpi.S(34);
 
-            _wsIcon.Location = new Point(24, 14);
-            _wsTitle.Location = new Point(54, 11);
-            _countLabel.Location = new Point(_wsTitle.Right + 12, 22);
+            _wsIcon.Location = new Point(Dpi.S(24), Dpi.S(12));
+            _wsTitle.Location = new Point(Dpi.S(54), Dpi.S(11));
+            _countLabel.Location = new Point(_wsTitle.Right + Dpi.S(12), Dpi.S(22));
 
-            _muteNew.Location = new Point(Math.Max(24, w - _muteNew.Width - 24), 16);
-            _chanFlow.SetBounds(24, 52, Math.Max(200, w - 48), 40);
-            _cardsFlow.SetBounds(24, 100, Math.Max(200, w - 48), Math.Max(120, h - 100 - footH));
+            _muteNew.Location = new Point(Math.Max(Dpi.S(24), w - _muteNew.Width - Dpi.S(24)), Dpi.S(16));
+            int searchW = Math.Min(Dpi.S(240), Math.Max(Dpi.S(120), w / 3));
+            _search.SetBounds(Math.Max(Dpi.S(24), w - Dpi.S(24) - searchW), Dpi.S(56), searchW, Dpi.S(28));
+            _chanFlow.SetBounds(Dpi.S(24), Dpi.S(52), Math.Max(Dpi.S(160), w - Dpi.S(48) - searchW - Dpi.S(16)), Dpi.S(40));
+            _cardsFlow.SetBounds(Dpi.S(24), Dpi.S(100), Math.Max(Dpi.S(200), w - Dpi.S(48)), Math.Max(Dpi.S(120), h - Dpi.S(100) - footH));
 
-            _hint.Location = new Point(24, h - footH + 6);
-            int statusX = _hint.Right + 24;
-            _status.SetBounds(statusX, h - footH + 4, Math.Max(120, w - statusX - 24), 24);
+            _hint.Location = new Point(Dpi.S(24), h - footH + Dpi.S(6));
+            int statusX = _hint.Right + Dpi.S(24);
+            _status.SetBounds(statusX, h - footH + Dpi.S(4), Math.Max(Dpi.S(120), w - statusX - Dpi.S(24)), Dpi.S(24));
         }
 
         void LoadAccounts()
@@ -401,9 +438,15 @@ namespace DDTDesktop
             _cards.Clear();
             _cardsFlow.Controls.Clear();
 
+            string q = (_search.Text ?? "").Trim();
             var shown = _accounts.FindAll(delegate (Account a)
             {
-                return _channel == "全部" || a.Platform == _channel;
+                if (_channel != "全部" && a.Platform != _channel) return false;
+                if (q.Length == 0) return true;
+                bool hit = a.User != null && a.User.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0;
+                if (!hit && a.Note != null) hit = a.Note.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0;
+                if (!hit && a.Platform != null) hit = a.Platform.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0;
+                return hit;
             });
             // 在线的账号永远排最前（其余再按设置里的排序规则）
             System.Collections.Generic.HashSet<string> onlineSet = null;
@@ -415,8 +458,8 @@ namespace DDTDesktop
             bool byLastUsed = Settings.Current.SortByLastUsed;
             shown.Sort(delegate (Account x, Account y)
             {
-                bool ox = onlineSet != null && onlineSet.Contains(x.User);
-                bool oy = onlineSet != null && onlineSet.Contains(y.User);
+                bool ox = onlineSet != null && onlineSet.Contains(AccountKey(x));
+                bool oy = onlineSet != null && onlineSet.Contains(AccountKey(y));
                 if (ox != oy) return ox ? -1 : 1;
                 if (!byLastUsed) return string.CompareOrdinal(x.User, y.User);
                 if (x.LastUsed == "" && y.LastUsed == "") return string.CompareOrdinal(x.User, y.User);
@@ -432,7 +475,7 @@ namespace DDTDesktop
             foreach (var a in shown)
             {
                 var card = new AccountCard(a);
-                if (onlineSet != null) card.Online = onlineSet.Contains(a.User);
+                if (onlineSet != null) card.Online = onlineSet.Contains(AccountKey(a));
                 card.Click += delegate { SelectCard(_cards.IndexOf(card)); };
                 card.MouseDoubleClick += delegate (object s2, MouseEventArgs me)
                 {
@@ -441,6 +484,13 @@ namespace DDTDesktop
                     DoLogin();
                 };
                 card.MoreClicked += delegate { ShowCardMenu(card); };
+                var cardRef = card;
+                card.MouseUp += delegate (object s3, MouseEventArgs me)
+                {
+                    if (me.Button != MouseButtons.Right) return;
+                    SelectCard(_cards.IndexOf(cardRef));
+                    ShowCardMenu(cardRef);
+                };
                 _cards.Add(card);
                 _cardsFlow.Controls.Add(card);
                 if (selUser != null && a.Platform + "|" + a.User == selUser)
@@ -591,12 +641,15 @@ namespace DDTDesktop
         {
             if (_selected != null && OnlineProvider != null)
             {
-                foreach (var u in OnlineProvider())
+                string key = AccountKey(_selected);
+                foreach (var k in OnlineProvider())
                 {
-                    if (u == _selected.User)
+                    if (k == key)
                     {
                         _status.ForeColor = Theme.Ok;
                         _status.Text = "账号 " + _selected.User + " 已经在线，已切换到对应标签";
+                        // 真正切到该账号的标签（之前只提示、直接 return，属于"假切换"）
+                        if (SwitchToAccountRequested != null) SwitchToAccountRequested(_selected);
                         return;
                     }
                 }

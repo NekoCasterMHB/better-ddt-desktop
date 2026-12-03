@@ -4,6 +4,10 @@ compatibility_date = "2024-09-01"
 
 # R2 存储桶：存放安装包本体 + meta/latest.json（版本元信息）
 # 先创建：npx wrangler r2 bucket create better-ddt-releases
+routes = [
+  { pattern = "ddt-update.orange-trees.com", custom_domain = true }
+]
+
 [[r2_buckets]]
 binding = "BUCKET"
 bucket_name = "better-ddt-releases"
@@ -13,9 +17,6 @@ bucket_name = "better-ddt-releases"
 #   a) wrangler deploy 时会按 routes 自动绑定（需要域名已在同一账号）
 #   b) 或在 控制台 → Workers → better-ddt-updates → Settings → Domains & Routes 手动添加
 # 把 your-domain.com 换成你自己的域名：
-routes = [
-  { pattern = "ddt-update.orange-trees.com", custom_domain = true }
-]
 
 # 上传/改版本的鉴权 token（部署前先设置：
 #   npx wrangler secret put UPLOADER_TOKEN

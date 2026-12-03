@@ -93,8 +93,7 @@ namespace DDTDesktop
                       + "&sign=" + sign
                       + "&userkey=";
 
-            string body = HttpGetWithHostHeader("http://175.178.119.218" + path + "?" + qs,
-                                                LoginHost);
+            string body = LoginRequest(path + "?" + qs);
 
             var result = new LoginResult();
             if (string.IsNullOrEmpty(body))
@@ -127,9 +126,29 @@ namespace DDTDesktop
             return HttpGetWithHostHeader(url, LoginHost);
         }
 
+        /// <summary>
+        /// 登录请求：直连 IP 优先（绕过 hosts/DNS），失败或空响应再回退域名。
+        /// 官方一旦迁 IP，域名兜底可以让登录不整体失效。
+        /// </summary>
+        static string LoginRequest(string pathAndQuery)
+        {
+            try
+            {
+                string body = HttpGetWithHostHeader("http://" + LoginIp + pathAndQuery, LoginHost);
+                if (!string.IsNullOrEmpty(body)) return body;
+            }
+            catch { }
+            try
+            {
+                return HttpGetWithHostHeader("https://" + LoginHost + pathAndQuery, LoginHost);
+            }
+            catch { return ""; }
+        }
+
         // 直连 IP + Host 头（绕过 hosts/DNS，也支持未来服务器迁移）
         static string HttpGetWithHostHeader(string url, string hostHeader)
         {
+            try { ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12; } catch { }
             var req = (HttpWebRequest)WebRequest.Create(url);
             req.Host = hostHeader;
             req.Timeout = 15000;

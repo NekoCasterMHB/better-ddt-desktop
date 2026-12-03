@@ -18,12 +18,12 @@ namespace DDTDesktop
         static RectangleF TabRect(int i, int n, int w, int h)
         {
             float tabW = w / (float)Math.Max(1, n);
-            return new RectangleF(i * tabW + 3, 4, tabW - 6, h - 8);
+            return new RectangleF(i * tabW + Dpi.S(3), Dpi.S(4), tabW - Dpi.S(6), h - Dpi.S(8));
         }
 
         static RectangleF CloseRect(RectangleF tab)
         {
-            return new RectangleF(tab.Right - 17, tab.Top + (tab.Height - 13) / 2f, 13, 13);
+            return new RectangleF(tab.Right - Dpi.S(17), tab.Top + (tab.Height - Dpi.S(13)) / 2f, Dpi.S(13), Dpi.S(13));
         }
 
         /// <summary>用户点击切换（参数为新索引）；程序内 SetItems 不会触发</summary>
@@ -35,7 +35,7 @@ namespace DDTDesktop
 
         public RightTabs()
         {
-            Height = 32;
+            Height = Dpi.S(32);
             BackColor = Theme.Panel;
             Cursor = Cursors.Hand;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
@@ -112,6 +112,7 @@ namespace DDTDesktop
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             using (var b = new SolidBrush(Theme.Panel))
                 g.FillRectangle(b, ClientRectangle);
@@ -120,7 +121,7 @@ namespace DDTDesktop
             if (n == 0)
             {
                 using (var pen = new Pen(Theme.Border))
-                    g.DrawLine(pen, 0, Height - 1, Width, Height - 1);
+                    g.DrawLine(pen, 0, Height - Dpi.S(1), Width, Height - Dpi.S(1));
                 return;
             }
 
@@ -132,19 +133,10 @@ namespace DDTDesktop
                 if (bg != Theme.Panel) Theme.FillRounded(g, rect, 5, bg);
 
                 // 文字区域避开右侧的 ×
-                var textRect = new RectangleF(rect.X + 6, rect.Y, Math.Max(10, rect.Width - 26), rect.Height);
+                var textRect = new RectangleF(rect.X + Dpi.S(6), rect.Y, Math.Max(Dpi.S(10), rect.Width - Dpi.S(26)), rect.Height);
                 using (var b = new SolidBrush(active ? Theme.TextMain : Theme.TextDim))
-                {
-                    var sf = new StringFormat
-                    {
-                        Alignment = StringAlignment.Center,
-                        LineAlignment = StringAlignment.Center,
-                        Trimming = StringTrimming.EllipsisCharacter,
-                        FormatFlags = StringFormatFlags.NoWrap,
-                    };
-                    g.DrawString(_labels[i], new Font("Segoe UI", 9F, active ? FontStyle.Bold : FontStyle.Regular),
-                        b, textRect, sf);
-                }
+                    g.DrawString(_labels[i], Theme.GetFont("Segoe UI", 9F, active ? FontStyle.Bold : FontStyle.Regular),
+                        b, textRect, Theme.SfCenterEllipsis);
 
                 // × 关闭
                 var cr = CloseRect(rect);
@@ -155,7 +147,7 @@ namespace DDTDesktop
                 }
                 using (var pen = new Pen(i == _hotClose ? Theme.Err : Theme.TextDim, 1.4f))
                 {
-                    float pad = 3.5f;
+                    float pad = Dpi.SF(3.5f);
                     g.DrawLine(pen, cr.Left + pad, cr.Top + pad, cr.Right - pad, cr.Bottom - pad);
                     g.DrawLine(pen, cr.Right - pad, cr.Top + pad, cr.Left + pad, cr.Bottom - pad);
                 }
@@ -163,12 +155,12 @@ namespace DDTDesktop
                 if (active)
                 {
                     using (var b = new SolidBrush(Theme.AccentHover))
-                        g.FillRectangle(b, rect.X + 10, Height - 3, Math.Max(4, rect.Width - 20), 2);
+                        g.FillRectangle(b, rect.X + Dpi.S(10), Height - Dpi.S(3), Math.Max(Dpi.S(4), rect.Width - Dpi.S(20)), Dpi.S(2));
                 }
             }
 
             using (var pen = new Pen(Theme.Border))
-                g.DrawLine(pen, 0, Height - 1, Width, Height - 1);
+                g.DrawLine(pen, 0, Height - Dpi.S(1), Width, Height - Dpi.S(1));
         }
     }
 }

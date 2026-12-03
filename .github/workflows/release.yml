@@ -20,8 +20,11 @@ jobs:
       - name: 检出代码
         uses: actions/checkout@v4
 
-      - name: 拉取构建依赖（CefSharp 87 / CEF 87）
+      - name: 拉取构建依赖（CefSharp 87 / CEF 87 / VC++ 运行库 / Flash）
         shell: pwsh
+        # Flash 不在仓库里：在仓库 Secrets 里配置 DDT_FLASH_URL（直链一个 pepflashplayer.dll）
+        env:
+          DDT_FLASH_URL: ${{ secrets.DDT_FLASH_URL }}
         run: ./tools/fetch-deps.ps1
 
       - name: 准备 Python + Zig（编译 speedhook32.dll）
@@ -63,12 +66,14 @@ jobs:
           files: dist/release/*.zip
           generate_release_notes: true
           body: |
-            ## 免安装版
+            ## 免安装版（开箱即用）
 
             下载 `BetterDDTDesktop-*-portable.zip`，解压后双击 `DDTDesktop.exe`。
 
-            **使用前请按包内 `使用说明.txt` 准备：**
-            - 32 位 PPAPI Flash 26.0.0.151 → `flash/pepflashplayer.dll`（Adobe 版权，不随包分发）
-            - .NET Framework 4.8（Win10/11 自带）+ VC++ 2015-2022 x86 运行库
+            已内置：
+            - 32 位 PPAPI Flash 26.0.0.151（`flash/pepflashplayer.dll`）
+            - VC++ 2015-2022 x86 运行库（应用本地部署，无需安装）
+
+            仅需 .NET Framework 4.8（Windows 10 1903+ / Windows 11 自带）。
 
             第三方非官方客户端，与游戏运营方无关，使用有账号风险，请自行评估。

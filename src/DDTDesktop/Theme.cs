@@ -1,5 +1,6 @@
 ﻿// 主题与 GDI+ 绘制辅助
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
@@ -19,6 +20,55 @@ namespace DDTDesktop
         public static readonly Color Border = Color.FromArgb(60, 66, 84);
         public static readonly Color Ok = Color.FromArgb(120, 200, 140);
         public static readonly Color Err = Color.FromArgb(230, 120, 120);
+
+        // ---- GDI 资源复用 ----
+        // 自绘控件每次 OnPaint 都 new Font/new StringFormat 会持续泄漏 GDI 句柄
+        // （长期挂机 / 标签拖动动画时尤其明显），这里集中缓存，全进程只建一次。
+        static readonly Dictionary<string, Font> _fonts = new Dictionary<string, Font>();
+
+        public static Font GetFont(string family, float size, FontStyle style = FontStyle.Regular)
+        {
+            string key = family + "|" + size.ToString("0.###") + "|" + (int)style;
+            Font f;
+            if (!_fonts.TryGetValue(key, out f))
+            {
+                f = new Font(family, size, style);
+                _fonts[key] = f;
+            }
+            return f;
+        }
+
+        public static readonly StringFormat SfEllipsis = new StringFormat
+        {
+            Trimming = StringTrimming.EllipsisCharacter,
+            FormatFlags = StringFormatFlags.NoWrap,
+        };
+
+        public static readonly StringFormat SfEllipsisCenter = new StringFormat
+        {
+            Trimming = StringTrimming.EllipsisCharacter,
+            FormatFlags = StringFormatFlags.NoWrap,
+            LineAlignment = StringAlignment.Center,
+        };
+
+        public static readonly StringFormat SfCenter = new StringFormat
+        {
+            Alignment = StringAlignment.Center,
+            LineAlignment = StringAlignment.Center,
+        };
+
+        public static readonly StringFormat SfCenterEllipsis = new StringFormat
+        {
+            Alignment = StringAlignment.Center,
+            LineAlignment = StringAlignment.Center,
+            Trimming = StringTrimming.EllipsisCharacter,
+            FormatFlags = StringFormatFlags.NoWrap,
+        };
+
+        public static readonly StringFormat SfFar = new StringFormat
+        {
+            Alignment = StringAlignment.Far,
+        };
 
         public static GraphicsPath RoundedRect(RectangleF r, float radius)
         {
@@ -51,24 +101,74 @@ namespace DDTDesktop
     /// 不显示焦点虚框的按钮：标题栏上的图标按钮被点击后会获得焦点，
     /// WinForms 默认会在按钮内部画出焦点矩形（就是那条方框线），这里禁掉。
     /// </summary>
-    /// <summary>带图标的高亮按钮（Segoe MDL2 图标 + 中文文字，自绘避免字体混排问题）</summary>
+    /// <summary>带图标的高亮按钮（圆角 + 矢量手柄图标 + 中文文字）</summary>
     public class AssistButton : IconButton
     {
-        public string Glyph = "";     // Game controller（手柄）
         public string Label = "多开助手";
+        public float Radius = 7f;
+        bool _hot;
+
+        public AssistButton()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                     ControlStyles.UserPaint, true);
+            Cursor = Cursors.Hand;
+            MouseEnter += delegate { _hot = true; Invalidate(); };
+            MouseLeave += delegate { _hot = false; Invalidate(); };
+        }
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            base.OnPaint(e);
             var g = e.Graphics;
-            using (var b = new SolidBrush(BackColor)) g.FillRectangle(b, ClientRectangle);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+
+            // 先铺父容器底色，圆角外的区域才不会露出黑边
+            using (var pb = new SolidBrush(Parent != null ? Parent.BackColor : Theme.Bg))
+                g.FillRectangle(pb, ClientRectangle);
+
+            Color hover = FlatAppearance.MouseOverBackColor;
+            Color bg = Enabled ? (_hot && !hover.IsEmpty ? hover : BackColor) : Theme.Card;
+            Theme.FillRounded(g, new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), Dpi.SF(Radius), bg);
+
             Color fg = Enabled ? ForeColor : Color.Gray;
-            using (var gf = new Font("Segoe MDL2 Assets", 10.5F))
-            using (var tb = new SolidBrush(fg))
-                g.DrawString(Glyph, gf, tb, 9, (Height - gf.Height) / 2f - 1);
+            float ih = Dpi.S(16);
+            Icons.Draw(g, Icons.Kind.Gamepad,
+                new RectangleF(Dpi.S(9), (Height - ih) / 2f, ih, ih), fg, 1f);
             using (var tf = new Font("Microsoft YaHei UI", 8.5F, FontStyle.Bold))
             using (var tb = new SolidBrush(fg))
-                g.DrawString(Label, tf, tb, 29, (Height - tf.Height) / 2f - 1);
+                g.DrawString(Label, tf, tb, Dpi.S(30), (Height - tf.Height) / 2f - 1);
+        }
+    }
+
+    /// <summary>圆角实心按钮（标题栏上的「购买 Boss 战」等），自绘避免 WinForms 的直角边框</summary>
+    public class RoundedButton : IconButton
+    {
+        public float Radius = 7f;
+        bool _hot;
+
+        public RoundedButton()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                     ControlStyles.UserPaint, true);
+            Cursor = Cursors.Hand;
+            MouseEnter += delegate { _hot = true; Invalidate(); };
+            MouseLeave += delegate { _hot = false; Invalidate(); };
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var pb = new SolidBrush(Parent != null ? Parent.BackColor : Theme.Bg))
+                g.FillRectangle(pb, ClientRectangle);
+
+            Color hover = FlatAppearance.MouseOverBackColor;
+            Color bg = Enabled ? (_hot && !hover.IsEmpty ? hover : BackColor) : Theme.Card;
+            Theme.FillRounded(g, new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), Dpi.SF(Radius), bg);
+
+            TextRenderer.DrawText(g, Text, Font, ClientRectangle,
+                Enabled ? ForeColor : Theme.TextDim,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
         }
     }
 

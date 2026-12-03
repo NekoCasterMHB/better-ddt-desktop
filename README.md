@@ -76,23 +76,22 @@
 3. 账号、设置、备忘录存在 `%APPDATA%\BetterDDTDesktop\Data\`，缓存存在 `%LOCALAPPDATA%\BetterDDTDesktop\cefcache\`；
 4. 想彻底卸载：删掉这一个 exe + 上述两个目录即可，不写注册表。
 
-单文件版**公开发布时不含 Flash**（Adobe 版权不可再分发）；自用构建默认会内嵌。手动放 Flash 的话，把 `pepflashplayer.dll` 放到
-`%LOCALAPPDATA%\BetterDDTDesktop\runtime\current\flash\`，才是真正的点开即用。
+单文件版**开箱即用**：构建脚本默认内嵌 32 位 PPAPI Flash 26.0.0.151 与 VC++ 2015-2022 x86 运行库，
+首次启动释放到 `%LOCALAPPDATA%\BetterDDTDesktop\runtime\current\`，无需另装任何东西。
 
 **便携包版**
 
-1. 下载 `BetterDDTDesktop-*-portable.zip` 并解压；
-2. 把 **PPAPI Flash** 放到 `flash/pepflashplayer.dll`；
-3. 运行 `DDTDesktop.exe`。便携包的所有数据都在 exe 同目录（`Data/`、`cefcache/`）。
+1. 下载 `BetterDDTDesktop-*-portable.zip` 并解压（已内置 Flash 与 VC++ 运行库）；
+2. 运行 `DDTDesktop.exe`。便携包的所有数据都在 exe 同目录（`Data/`、`cefcache/`）。
 
-### 依赖（不随仓库分发）
+### 依赖
 
 | 依赖 | 说明 |
 |---|---|
-| .NET Framework 4.8 | Windows 10/11 自带 |
-| VC++ 2015-2022 运行库（x86） | CefSharp / libcef 需要，缺失会启动即报错 |
+| .NET Framework 4.8 | 唯一需要系统自带的运行环境（Windows 10 1903+ / Windows 11 自带） |
+| VC++ 2015-2022 运行库（x86） | 发行包已以应用本地部署方式内置（`msvcp140.dll` / `vcruntime140.dll`），无需安装 |
 | CefSharp 87（x86） | 最后一个支持 Flash 的 Chromium（87）。`libs/managed/*.dll` + `libs/cef/x86/*` |
-| PPAPI Flash 26 | `pepflashplayer.dll`（32 位）。版权归属 Adobe，**请自行获取**，仓库不含 |
+| PPAPI Flash 26 | `flash/pepflashplayer.dll`（32 位，26.0.0.151）。发行包已内置 |
 
 > 为什么锁死 CEF 87：Chromium 88 起移除了 PPAPI Flash 支持，而 NW.js / Electron 无法强制放行 Flash 插件；只有 CEF 提供 `OnBeforePluginLoad → PluginPolicy.Allow`，能做到进游戏零提示。
 
@@ -101,7 +100,7 @@
 不需要 Visual Studio，只用 .NET Framework 自带的 `csc.exe` + 两个脚本：
 
 ```powershell
-# 1) 拉取依赖（CefSharp 87.1.132 + CEF 87，x86；下载到 libs\，不进仓库）
+# 1) 拉取依赖（CefSharp 87.1.132 + CEF 87 + VC++ x86 运行库，x86；下载到 libs\，不进仓库）
 powershell -ExecutionPolicy Bypass -File tools\fetch-deps.ps1
 
 # 2) 编译内嵌的加速模块（需要 Python：pip install ziglang）
@@ -116,7 +115,9 @@ C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe `
 powershell -ExecutionPolicy Bypass -File tools\package-portable.ps1
 ```
 
-新增源文件时，往 `build/sources.rsp` 里加一行即可（路径用反斜杠）。便携包内容为：`DDTDesktop.exe` + CefSharp 运行时 + CEF 87 二进制 + `flash/` 占位目录 + 使用说明，**不含 Flash 本体**（Adobe 版权不可再分发）。
+新增源文件时，往 `build/sources.rsp` 里加一行即可（路径用反斜杠）。便携包内容为：`DDTDesktop.exe` + CefSharp 运行时 + CEF 87 二进制 + `flash/pepflashplayer.dll` + VC++ 运行库 + 使用说明，解压即玩。
+
+> Flash 本体不进仓库（`libs/` 被忽略）。本地构建需自备 `libs\flash\pepflashplayer.dll`；CI 构建时在仓库 Secret 里配置 `DDT_FLASH_URL`（直链该 DLL），`fetch-deps.ps1` 会自动下载。
 
 ### 单文件构建
 
@@ -125,7 +126,7 @@ powershell -ExecutionPolicy Bypass -File tools\package-portable.ps1
 powershell -ExecutionPolicy Bypass -File tools\build-single-exe.ps1
 ```
 
-- 默认会把 `libs\flash\pepflashplayer.dll` 一起内嵌（仅限自用；公开发布请加 `-NoFlash`，Adobe Flash 不可再分发）；
+- 默认会把 `libs\flash\pepflashplayer.dll` 和 VC++ 运行库一起内嵌，单文件开箱即用；
 - 加 `-NoFlash` 时只内嵌 CEF 运行库，Flash 需自行放到 `runtime\current\flash\`；
 - 运行库固定释放到 `%LOCALAPPDATA%\BetterDDTDesktop\runtime\current`，版本升级时原地覆盖，不再残留旧版本目录。
 
@@ -176,4 +177,4 @@ docs/              协议与 Mac 移植笔记
 
 ## 许可
 
-本项目以 [MIT](LICENSE) 许可发布。CefSharp（BSD）、CEF（BSD）、Flash（Adobe，不可再分发）各自遵循其原始许可。
+本项目以 [MIT](LICENSE) 许可发布。CefSharp（BSD）、CEF（BSD）遵循其原始许可；Flash 版权归属 Adobe，发行包内置仅用于运行游戏页面。

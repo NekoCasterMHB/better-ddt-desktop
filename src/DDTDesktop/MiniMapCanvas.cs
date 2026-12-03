@@ -162,8 +162,8 @@ namespace DDTDesktop
             {
                 using (var b = new SolidBrush(Theme.TextDim))
                 {
-                    var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-                    g.DrawString("打开屏距计算后自动检测小地图", new Font("Microsoft YaHei UI", 8.5F), b, new RectangleF(0, 0, Width, Height), sf);
+                    var sf = Theme.SfCenter;
+                    g.DrawString("打开屏距计算后自动检测小地图", Theme.GetFont("Microsoft YaHei UI", 8.5F), b, new RectangleF(0, 0, Width, Height), sf);
                 }
                 return;
             }
@@ -262,7 +262,7 @@ namespace DDTDesktop
                 g.DrawLine(pen, pt.X, pt.Y - 10, pt.X, pt.Y + 10);
             }
             using (var b = new SolidBrush(c))
-                g.DrawString(label, new Font("Microsoft YaHei UI", 7F), b, pt.X + 7, pt.Y - 16);
+                g.DrawString(label, Theme.GetFont("Microsoft YaHei UI", 7F), b, pt.X + 7, pt.Y - 16);
         }
     }
 }

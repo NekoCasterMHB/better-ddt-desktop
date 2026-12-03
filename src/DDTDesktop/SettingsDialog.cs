@@ -15,7 +15,7 @@ namespace DDTDesktop
         readonly string[] _cats = { "基础设置", "战斗设置", "快捷键", "关于" };
         readonly FilterButton[] _navBtns;
         readonly Panel[] _pages;
-        readonly IconButton _closeBtn = new IconButton();
+        readonly IconGlyphButton _closeBtn = new IconGlyphButton { Kind = Icons.Kind.Close };
         int _selected = 0;
         readonly Settings _s = Settings.Current;
         int _nameClicks;              // 关于页连点项目名的次数（满 10 次解锁隐藏选项）
@@ -35,7 +35,6 @@ namespace DDTDesktop
 
             // 右上角 ×
             _closeBtn.Text = "\uE8BB"; // ChromeClose
-            _closeBtn.Font = new Font("Segoe MDL2 Assets", 10.5F);
             _closeBtn.FlatStyle = FlatStyle.Flat;
             _closeBtn.FlatAppearance.BorderSize = 0;
             _closeBtn.FlatAppearance.MouseOverBackColor = Theme.CardHover;
@@ -82,12 +81,14 @@ namespace DDTDesktop
                     AutoScroll = true,
                 };
                 _pages[i] = page;
+                DarkControls.DarkenScrollbar(page);
                 Controls.Add(page);
             }
             BuildBasicPage(_pages[0]);
             BuildBattlePage(_pages[1]);
             BuildHotkeyPage(_pages[2]);
             BuildAboutPage(_pages[3]);
+            Dpi.Layout(this, true);   // 非游戏区按系统 DPI 整体放大
 
             ShowCategory(0);
         }
@@ -122,8 +123,8 @@ namespace DDTDesktop
             Title(page, "启动与窗口", ref y);
 
             RowLabel(page, "默认窗口模式", y);
-            var radMin = new RadioButton { Text = "最小窗口", ForeColor = Theme.TextMain, Location = new Point(180, y), AutoSize = true };
-            var radFull = new RadioButton { Text = "完整窗口", ForeColor = Theme.TextMain, Location = new Point(180, y + 26), AutoSize = true };
+            var radMin = new DarkRadioButton { Text = "最小窗口", ForeColor = Theme.TextMain, Location = new Point(180, y), AutoSize = true };
+            var radFull = new DarkRadioButton { Text = "完整窗口", ForeColor = Theme.TextMain, Location = new Point(180, y + 26), AutoSize = true };
             radMin.Checked = !_s.DefaultFullscreen;
             radFull.Checked = _s.DefaultFullscreen;
             radMin.CheckedChanged += delegate { if (radMin.Checked) { _s.DefaultFullscreen = false; Persist(); ApplyWindowMode(false); } };
@@ -146,7 +147,7 @@ namespace DDTDesktop
             Title(page, "账号列表", ref y);
 
             RowLabel(page, "账号排序", y);
-            var sort = new ComboBox
+            var sort = new DarkComboBox
             {
                 Location = new Point(180, y - 4),
                 Size = new Size(260, 28),
@@ -167,6 +168,12 @@ namespace DDTDesktop
             Check(page, "多开时自动静音非当前标签", y, _s.AutoMuteOnMultiOpen,
                 delegate (bool v) { _s.AutoMuteOnMultiOpen = v; Persist(); });
             y += 34;
+            Check(page, "窗口最小化时全局静音", y, _s.MuteOnMinimize,
+                delegate (bool v) { _s.MuteOnMinimize = v; Persist(); });
+            y += 34;
+            Check(page, "自动切屏后输入法切英文", y, _s.SwitchImeOnTurnSwitch,
+                delegate (bool v) { _s.SwitchImeOnTurnSwitch = v; Persist(); });
+            y += 34;
             Check(page, "刷新游戏前二次确认", y, _s.ConfirmReload, delegate (bool v) { _s.ConfirmReload = v; Persist(); });
             y += 34;
             Check(page, "F11 快捷切换窗口尺寸", y, _s.F11Enabled, delegate (bool v) { _s.F11Enabled = v; Persist(); });
@@ -177,12 +184,11 @@ namespace DDTDesktop
 
             Title(page, "缓存", ref y);
             RowLabel(page, "游戏素材/Flash 缓存上限", y);
-            var cacheMb = new TextBox
+            var cacheMb = new DarkTextBox
             {
                 Location = new Point(228, y - 2),
                 Size = new Size(72, 26),
                 Font = new Font("Segoe UI", 9.5F),
-                BorderStyle = BorderStyle.FixedSingle,
                 Text = _s.CacheSizeMb.ToString(),
             };
             var cacheUnit = new Label
@@ -207,12 +213,11 @@ namespace DDTDesktop
             y += 34;
 
             RowLabel(page, "截图保存目录", y);
-            var shotPath = new TextBox
+            var shotPath = new DarkTextBox
             {
                 Location = new Point(180, y - 2),
                 Size = new Size(300, 26),
                 Font = new Font("Segoe UI", 9.5F),
-                BorderStyle = BorderStyle.FixedSingle,
                 Text = _s.ShotPath ?? "",
             };
             var browse = new Button
@@ -225,7 +230,16 @@ namespace DDTDesktop
                 ForeColor = Theme.TextMain,
             };
             browse.FlatAppearance.BorderSize = 0;
-            shotPath.TextChanged += delegate { _s.ShotPath = shotPath.Text.Trim(); Persist(); shotPath.Text = _s.ShotPath; };
+            // 不能在 TextChanged 里 Trim 并回写 Text：手动输入 "C:\Program Files\..." 时
+            // 空格会被立即删掉且光标跳回开头。改为离开输入框时再 Trim 保存。
+            shotPath.TextChanged += delegate { _s.ShotPath = shotPath.Text; Persist(); };
+            shotPath.Leave += delegate
+            {
+                string p = (shotPath.Text ?? "").Trim();
+                if (p != shotPath.Text) shotPath.Text = p;
+                _s.ShotPath = p;
+                Persist();
+            };
             browse.Click += delegate
             {
                 using (var dlg = new FolderBrowserDialog())
@@ -246,14 +260,18 @@ namespace DDTDesktop
             Title(page, "游戏内行为", ref y);
 
             y += 34;
+            Check(page, "轮到出手时自动切到对应账号标签", y, _s.AutoSwitchOnTurn,
+                delegate (bool v) { _s.AutoSwitchOnTurn = v; Persist(); });
+            y += 34;
             Check(page, "回合切换时把客户端置顶", y, _s.BringToFrontOnTurn,
                 delegate (bool v) { _s.BringToFrontOnTurn = v; Persist(); });
             y += 40;
 
             var tip = new Label
             {
-                Text = "说明：弹窗屏蔽针对游戏内 window.open 类页面，游戏主画面不受影响。" +
-                       "回合自动切换读取游戏改写的浏览器页面标题（轮到你出手了），不需要抓包、不需要截图，也不占 CPU；同一回合只触发一次。",
+                Text = "说明：上面的「自动切到对应账号标签」是全局默认；多开助手里给某个账号单独选了" +
+                       "「切屏 / 自动 pass / 1+2 自埋」的，以那个为准。" + Environment.NewLine +
+                       "回合判定读取游戏改写的页面标题（轮到你出手了），不抓包、不截图；同一回合只触发一次。",
                 ForeColor = Theme.TextDim,
                 Font = new Font("Segoe UI", 9F),
                 AutoSize = false,
@@ -296,7 +314,7 @@ namespace DDTDesktop
             };
             page.Controls.Add(l);
 
-            var tb = new TextBox
+            var tb = new DarkTextBox
             {
                 Text = value ?? "",
                 ReadOnly = true,
@@ -305,7 +323,8 @@ namespace DDTDesktop
                 Size = new Size(200, 28),
                 Font = new Font("Segoe UI", 10F),
                 TextAlign = HorizontalAlignment.Center,
-                BackColor = Color.White,
+                BackColor = Theme.Card,
+                ForeColor = Theme.TextMain,
             };
             tb.KeyDown += delegate (object s2, KeyEventArgs ke)
             {
@@ -489,7 +508,7 @@ namespace DDTDesktop
             y += 48;
 
             // 隐藏选项（默认不可见）：连点上面的项目名 10 次出现；之前已启用过则直接可见
-            _calcCheck = new CheckBox
+            _calcCheck = new DarkCheckBox
             {
                 Text = "启用屏距计算工具（工具箱菜单中显示）",
                 ForeColor = Theme.TextMain,
@@ -532,7 +551,7 @@ namespace DDTDesktop
 
         void Check(Panel page, string text, int y, bool value, Action<bool> onChange)
         {
-            var c = new CheckBox
+            var c = new DarkCheckBox
             {
                 Text = text,
                 ForeColor = Theme.TextMain,
@@ -562,20 +581,21 @@ namespace DDTDesktop
         {
             base.OnPaint(e);
             var g = e.Graphics;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             using (var b = new SolidBrush(Theme.Panel))
-                g.FillRectangle(b, 1, 1, Width - 2, HeadH - 1);
+                g.FillRectangle(b, Dpi.S(1), Dpi.S(1), Width - Dpi.S(2), Dpi.S(HeadH) - Dpi.S(1));
             using (var b = new SolidBrush(Theme.TextMain))
-                g.DrawString("设置", new Font("Segoe UI", 13F, FontStyle.Bold), b, 22, 15);
+                g.DrawString("设置", Theme.GetFont("Segoe UI", 13F, FontStyle.Bold), b, Dpi.S(22), Dpi.S(15));
             using (var b = new SolidBrush(Theme.TextDim))
-                g.DrawString(_cats[_selected], new Font("Segoe UI", 10F), b, NavW + 24, 22);
+                g.DrawString(_cats[_selected], Theme.GetFont("Segoe UI", 10F), b, Dpi.S(NavW + 24), Dpi.S(22));
 
             using (var pen = new Pen(Theme.Border, 1))
             {
                 // 标题下分隔线：只画在右侧内容区，不穿过标题
-                g.DrawLine(pen, NavW, HeadH, Width - 1, HeadH);
+                g.DrawLine(pen, Dpi.S(NavW), Dpi.S(HeadH), Width - Dpi.S(1), Dpi.S(HeadH));
                 // 左栏竖分隔线：从标题栏下方开始
-                g.DrawLine(pen, NavW, HeadH, NavW, Height - 1);
+                g.DrawLine(pen, Dpi.S(NavW), Dpi.S(HeadH), Dpi.S(NavW), Height - Dpi.S(1));
                 // 整体外边框
                 g.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
             }

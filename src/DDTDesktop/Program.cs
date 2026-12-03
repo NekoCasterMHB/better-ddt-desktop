@@ -22,9 +22,12 @@ namespace DDTDesktop
     {
         public string User;
         public string Note;   // 备注（有备注时标签名用备注）
+        public string Platform; // 渠道：账号唯一键 = Platform + User
         public GamePanel Panel;
         // 房间自动准备/开始的去抖状态
         public RoomAuto.State RoomLastState;
+        public RoomAuto.State RoomSeenState = RoomAuto.State.None;   // 连续两轮同一状态才点
+        public int RoomSeenCount;
         public DateTime RoomLastClick = DateTime.MinValue;
         public DateTime RoomLastNoneLog = DateTime.MinValue;
         public bool BuryLeft = true;      // 自埋方向交替：true=下一次按左
@@ -37,15 +40,22 @@ namespace DDTDesktop
         [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hWnd, int id);
         [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hWnd);
         [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+        [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vKey);
+
+        /// <summary>空格是否被按住（游戏里长按蓄力；这时不扫房间）</summary>
+        static bool SpaceHeld
+        {
+            get { try { return (GetAsyncKeyState(0x20) & 0x8000) != 0; } catch { return false; } }
+        }
         const int WM_HOTKEY = 0x0312;
         const uint MOD_NOREPEAT = 0x4000;
         const int HotBoss = 0x9001;
         const int HotPrev = 0x9002;
         const int HotShot = 0x9006;   // 截图
         const int HotNext = 0x9003;
-        const int HotMark = 0x9004;
 
         bool _bossMuted;
+        bool _minimizedMute;   // 窗口最小化时全局静音（设置可开）
 
         readonly TabBar _tabBar;
         readonly LoginPanel _workspace;
@@ -60,13 +70,24 @@ namespace DDTDesktop
         CalcPanel _calc;
         AutoPassPanel _pass;
         PowerAssistPanel _powerPanel;
+        RecordingPanel _rec;
+        BossShopPanel _boss;
         RightTabs _rightTabs;
         Panel _right;
         // 工具"打开"状态与当前显示的工具是两回事：多个工具同开时用选项卡切换显示
-        bool _memoOpen, _calcOpen, _passOpen, _powerOpen;
-        int _rightSel = -1;           // 0=托管 1=屏距 2=备忘录 3=力度帮打（-1 无）
-        const int RightWidth = 280;   // 右侧工具列宽度：窗口向右扩展这么多，游戏区宽度不变
-        const int RightTabsH = 32;    // 右侧选项卡条高度（只有一个工具时不显示）
+        // 右侧工具全部由注册表管理，新增工具只需要往 _rightTools 里加一条
+        sealed class RightTool
+        {
+            public int Id;
+            public string Title;
+            public Control Panel;
+        }
+        readonly List<RightTool> _rightTools = new List<RightTool>();
+        readonly HashSet<int> _openTools = new HashSet<int>();
+        const int ToolPass = 0, ToolCalc = 1, ToolMemo = 2, ToolPower = 3, ToolRec = 4, ToolBoss = 5;
+        int _rightSel = -1;           // 0=托管 1=屏距 2=备忘录 3=力度帮打 4=操作录制（-1 无）
+        static readonly int RightWidth = Dpi.S(280);   // 右侧工具列宽度：窗口向右扩展这么多，游戏区宽度不变
+        static readonly int RightTabsH = Dpi.S(32);    // 右侧选项卡条高度（只有一个工具时不显示）
         readonly List<int> _rightIds = new List<int>();   // 选项卡 index → 工具 id
 
         public MainForm()
@@ -85,15 +106,17 @@ namespace DDTDesktop
             _tabBar = new TabBar { Dock = DockStyle.Top };
             _tabBar.SizeToggleRequested += delegate (object s, EventArgs a) { SetWindowMode(!_fullscreen); };
             _tabBar.SettingsRequested += delegate (object s, EventArgs a) { OpenSettings(); };
-            _tabBar.MemoRequested += delegate { OpenTool(2); };
+            _tabBar.MemoRequested += delegate { OpenTool(ToolMemo); };
             _tabBar.CalcRequested += delegate
             {
                 if (!Settings.Current.CalcEnabled) return;   // 未启用时入口隐藏，双保险
-                OpenTool(1);
+                OpenTool(ToolCalc);
             };
-            _tabBar.PassRequested += delegate { OpenTool(0); };
-            _tabBar.PowerRequested += delegate { OpenTool(3); };
-            _tabBar.AssistRequested += delegate { OpenTool(0); };
+            _tabBar.PassRequested += delegate { OpenTool(ToolPass); };
+            _tabBar.PowerRequested += delegate { OpenTool(ToolPower); };
+            _tabBar.RecordRequested += delegate { OpenTool(ToolRec); };
+            _tabBar.AssistRequested += delegate { OpenTool(ToolPass); };
+            _tabBar.BossRequested += delegate { OpenTool(ToolBoss); };
             _tabBar.MinimizeRequested += delegate (object s, EventArgs a) { WindowState = FormWindowState.Minimized; };
             _tabBar.CloseRequested += delegate (object s, EventArgs a) { Close(); };
             _workspace = new LoginPanel { Dock = DockStyle.Fill };
@@ -107,8 +130,26 @@ namespace DDTDesktop
             _workspace.OnlineProvider = delegate
             {
                 var list = new List<string>();
-                foreach (var t in _tabs) list.Add(t.User);
+                foreach (var t in _tabs) list.Add(t.Platform + "|" + t.User);
                 return list;
+            };
+            // 双击已在线账号：切到该账号对应的标签（按 Platform + User 匹配，同名不同渠道不串）
+            _workspace.SwitchToAccountRequested += delegate (Account a)
+            {
+                for (int i = 0; i < _tabs.Count; i++)
+                {
+                    if (_tabs[i].User == a.User && _tabs[i].Platform == a.Platform)
+                    {
+                        _tabBar.Selected = i;   // 触发 TabSelected → SwitchTo
+                        try
+                        {
+                            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+                            Activate(); SetForegroundWindow(Handle);
+                        }
+                        catch { }
+                        return;
+                    }
+                }
             };
             _tabBar.TabSelected += delegate (object s, int idx) { SwitchTo(idx); };
             _tabBar.TabCloseRequested += delegate (object s, int idx)
@@ -142,17 +183,17 @@ namespace DDTDesktop
                 _tabs.RemoveAt(from);
                 _tabs.Insert(to, moved);
                 UpdateMuteState();
-                if (_passOpen) _pass.RefreshTabs();
+                if (IsToolOpen(ToolPass)) _pass.RefreshTabs();
             };
 
             _content.Controls.Add(_workspace);
 
             _memo = new MemoPanel();
-            _memo.CloseRequested += delegate { SetMemoVisible(false); };
+            _memo.CloseRequested += delegate { SetToolOpen(ToolMemo, false); };
 
             _calc = new CalcPanel();
             _calc.GetActivePanel = delegate { return ActiveGamePanel; };
-            _calc.CloseRequested += delegate { SetCalcVisible(false); };
+            _calc.CloseRequested += delegate { SetToolOpen(ToolCalc, false); };
 
             _pass = new AutoPassPanel();
             _pass.RoomAutoToggled += delegate { RefreshRoomKeep(); };
@@ -177,11 +218,23 @@ namespace DDTDesktop
                 }
                 return list;
             };
-            _pass.CloseRequested += delegate { SetPassVisible(false); };
+            _pass.CloseRequested += delegate { SetToolOpen(ToolPass, false); };
 
             _powerPanel = new PowerAssistPanel();
             _powerPanel.GetActivePanel = delegate { return ActiveGamePanel; };
-            _powerPanel.CloseRequested += delegate { SetPowerVisible(false); };
+            _powerPanel.CloseRequested += delegate { SetToolOpen(ToolPower, false); };
+
+            _rec = new RecordingPanel();
+            _rec.GetActivePanel = delegate { return ActiveGamePanel; };
+            _rec.GetFullscreen = delegate { return _fullscreen; };
+            _rec.SetFullscreen = delegate (bool full)
+            {
+                try { BeginInvoke((Action)delegate { SetWindowMode(full); }); } catch { }
+            };
+            _rec.CloseRequested += delegate { SetToolOpen(ToolRec, false); };
+
+            _boss = new BossShopPanel();
+            _boss.CloseRequested += delegate { SetToolOpen(ToolBoss, false); };
 
             _right = new Panel { Dock = DockStyle.Right, Width = RightWidth, BackColor = Theme.Panel, Visible = false };
             _rightTabs = new RightTabs { Visible = false };
@@ -194,13 +247,15 @@ namespace DDTDesktop
             {
                 _rightSel = (i >= 0 && i < _rightIds.Count) ? _rightIds[i] : -1;
                 ApplyRightLayout();
-                if (_rightSel == 0 && _passOpen) _pass.RefreshTabs();
+                if (_rightSel == ToolPass && IsToolOpen(ToolPass)) _pass.RefreshTabs();
             };
             _right.Controls.Add(_rightTabs);
             _right.Controls.Add(_memo);
             _right.Controls.Add(_calc);
             _right.Controls.Add(_pass);
             _right.Controls.Add(_powerPanel);
+            _right.Controls.Add(_rec);
+            _right.Controls.Add(_boss);
             _right.SizeChanged += delegate { ApplyRightLayout(); };
 
             // 停靠顺序：Fill 最先加（最后布局），Right 次之，Top 最后加
@@ -211,6 +266,8 @@ namespace DDTDesktop
             _memo.Visible = false;   // 显式再关一次，避免被布局流程改回可见
             _calc.Visible = false;
             _powerPanel.Visible = false;
+            _rec.Visible = false;
+            _boss.Visible = false;
             _pass.Visible = false;
 
             // 加速：每 2 秒检查一次有没有新开的 Flash 插件进程需要注入
@@ -226,67 +283,66 @@ namespace DDTDesktop
             // 回合（自动切标签）由页面标题信号驱动：见 GamePanel 的 TitleChanged 处理。
         }
 
-        /// <summary>
-        /// 右侧工具列在窗口外侧：打开任意工具时把窗口向右加宽 RightWidth，游戏/工作台区域宽度保持不变；
-        /// 全部关闭时收回去。窗口 Left 不动，所以是"向右长出来"。
-        /// </summary>
-        /// <summary>
-        /// 工具箱点某个工具：已打开就直接切到它（不是关掉）。
-        /// 以前是"开关"语义，导致"点自动过回合反而显示屏距"——因为该工具已打开却被关掉，
-        /// 右侧仍停在上一个显示的工具上。
-        /// </summary>
-        void OpenTool(int idx)
+        // ---------------- 右侧工具栏（注册表） ----------------
+
+        void EnsureRightTools()
         {
-            bool calc = _calcOpen, memo = _memoOpen, pass = _passOpen, power = _powerOpen;
-            if (idx == 0) pass = true;
-            else if (idx == 1) { if (!Settings.Current.CalcEnabled) return; calc = true; }
-            else if (idx == 3) power = true;
-            else memo = true;
-            SetRightPanel(calc, memo, pass, power);
-            _rightSel = idx;
-            ApplyRightLayout();
+            if (_rightTools.Count > 0) return;
+            _rightTools.Add(new RightTool { Id = ToolPass, Title = "托管", Panel = _pass });
+            _rightTools.Add(new RightTool { Id = ToolCalc, Title = "屏距", Panel = _calc });
+            _rightTools.Add(new RightTool { Id = ToolMemo, Title = "备忘录", Panel = _memo });
+            _rightTools.Add(new RightTool { Id = ToolPower, Title = "力度", Panel = _powerPanel });
+            _rightTools.Add(new RightTool { Id = ToolRec, Title = "录制", Panel = _rec });
+            _rightTools.Add(new RightTool { Id = ToolBoss, Title = "Boss", Panel = _boss });
         }
 
-        void SetMemoVisible(bool on) { SetRightPanel(_calcOpen, on, _passOpen, _powerOpen); }
-        void SetCalcVisible(bool on)
+        /// <summary>工具箱点某个工具：打开并切过去（已打开也切过去，不关闭）</summary>
+        void OpenTool(int id)
         {
-            if (on && !Settings.Current.CalcEnabled) return;
-            SetRightPanel(on, _memoOpen, _passOpen, _powerOpen);
-        }
-        void SetPassVisible(bool on) { SetRightPanel(_calcOpen, _memoOpen, on, _powerOpen); }
-        void SetPowerVisible(bool on) { SetRightPanel(_calcOpen, _memoOpen, _passOpen, on); }
-
-        /// <summary>按工具 id 关闭（右侧 tab 上的 × 调这里）</summary>
-        void CloseTool(int id)
-        {
-            if (id == 0) SetPassVisible(false);
-            else if (id == 1) SetCalcVisible(false);
-            else if (id == 2) SetMemoVisible(false);
-            else if (id == 3) SetPowerVisible(false);
+            if (id == ToolCalc && !Settings.Current.CalcEnabled) return;
+            EnsureRightTools();
+            bool wasPass = _openTools.Contains(ToolPass);
+            _openTools.Add(id);
+            _rightSel = id;
+            SyncRightPanel(wasPass);
         }
 
-        /// <summary>
-        /// 右侧追加空间统一入口：工具可以同时打开多个，但同一时间只显示一个，
-        /// 多个已打开时在顶部显示选项卡切换（自动托管 / 屏距计算 / 备忘录）。
-        /// 首次打开时窗口向右加宽 RightWidth，最后一个关闭时收回。
-        /// </summary>
-        void SetRightPanel(bool calc, bool memo, bool pass, bool power)
+        /// <summary>打开/关闭某个工具（关闭后若还有别的工具，自动切到第一个）</summary>
+        void SetToolOpen(int id, bool on)
+        {
+            EnsureRightTools();
+            bool wasPass = _openTools.Contains(ToolPass);
+            if (on)
+            {
+                if (_openTools.Add(id)) _rightSel = id;
+            }
+            else
+            {
+                _openTools.Remove(id);
+                if (_rightSel == id) _rightSel = -1;
+            }
+            SyncRightPanel(wasPass);
+        }
+
+        void CloseTool(int id) { SetToolOpen(id, false); }
+
+        bool IsToolOpen(int id) { return _openTools.Contains(id); }
+
+        int FirstOpenTool()
+        {
+            EnsureRightTools();
+            for (int i = 0; i < _rightTools.Count; i++)
+                if (_openTools.Contains(_rightTools[i].Id)) return _rightTools[i].Id;
+            return -1;
+        }
+
+        /// <summary>按打开集合重新布局右侧栏、按需加宽/收回窗口</summary>
+        void SyncRightPanel(bool passWasOpen)
         {
             if (_right == null) return;
+            EnsureRightTools();
             bool wasVisible = _right.Visible;
-
-            // 新打开的工具自动选中，省一次点击
-            if (pass && !_passOpen) _rightSel = 0;
-            else if (calc && !_calcOpen) _rightSel = 1;
-            else if (memo && !_memoOpen) _rightSel = 2;
-            else if (power && !_powerOpen) _rightSel = 3;
-
-            _calcOpen = calc;
-            _memoOpen = memo;
-            _passOpen = pass;
-            _powerOpen = power;
-
-            bool any = calc || memo || pass || power;
+            bool any = _openTools.Count > 0;
             if (!any) _rightSel = -1;
             else if (!IsToolOpen(_rightSel)) _rightSel = FirstOpenTool();
 
@@ -295,7 +351,11 @@ namespace DDTDesktop
             if (any)
             {
                 _right.Visible = true;
-                if (!wasVisible) ClientSize = new Size(ClientSize.Width + RightWidth, ClientSize.Height);
+                if (!wasVisible)
+                {
+                    ClientSize = new Size(ClientSize.Width + RightWidth, ClientSize.Height);
+                    KeepInsideWorkingArea();
+                }
             }
             else
             {
@@ -303,77 +363,48 @@ namespace DDTDesktop
                 _right.Visible = false;
             }
             PerformLayout();
-            if (_passOpen) _pass.RefreshTabs();
+            if (IsToolOpen(ToolPass)) _pass.RefreshTabs();
+            if (IsToolOpen(ToolPass) != passWasOpen) RefreshRoomKeep();
         }
 
-        bool IsToolOpen(int sel)
-        {
-            if (sel == 0) return _passOpen;
-            if (sel == 1) return _calcOpen;
-            if (sel == 2) return _memoOpen;
-            if (sel == 3) return _powerOpen;
-            return false;
-        }
-
-        int FirstOpenTool()
-        {
-            if (_passOpen) return 0;
-            if (_calcOpen) return 1;
-            if (_memoOpen) return 2;
-            if (_powerOpen) return 3;
-            return -1;
-        }
-
-        /// <summary>按"已打开的工具"布置选项卡条与当前工具（顺序：自动过回合 → 屏距计算 → 备忘录）</summary>
+        /// <summary>按"已打开的工具"布置选项卡条与当前工具</summary>
         void ApplyRightLayout()
         {
             if (_right == null || _rightTabs == null) return;
+            EnsureRightTools();
 
-            // 关键：先把四个工具面板全部藏起来，再打开当前选中的那个。
-            // 之前只在"已打开的工具"里循环设 Visible，全部关闭时又提前 return，
-            // 会导致最后关闭的面板 Visible 一直是 true（父容器藏起来看不见），
-            // 下次单独打开别的工具时它就跟着冒出来（z-order 靠前的会盖住真正要显示的）。
-            _pass.Visible = false;
-            _calc.Visible = false;
-            _memo.Visible = false;
-            _powerPanel.Visible = false;
+            // 先把所有工具藏起来，再显示当前选中的那个（避免上次关闭的面板又被 z-order 顶出来）
+            for (int i = 0; i < _rightTools.Count; i++) _rightTools[i].Panel.Visible = false;
 
-            var ids = new List<int>();
-            var tools = new List<Control>();
-            var names = new List<string>();
-            if (_passOpen) { ids.Add(0); tools.Add(_pass); names.Add("托管"); }
-            if (_calcOpen) { ids.Add(1); tools.Add(_calc); names.Add("屏距"); }
-            if (_memoOpen) { ids.Add(2); tools.Add(_memo); names.Add("备忘录"); }
-            if (_powerOpen) { ids.Add(3); tools.Add(_powerPanel); names.Add("力度"); }
+            var opened = new List<RightTool>();
+            for (int i = 0; i < _rightTools.Count; i++)
+                if (_openTools.Contains(_rightTools[i].Id)) opened.Add(_rightTools[i]);
 
-            int n = tools.Count;
+            int n = opened.Count;
             if (n == 0) { _rightTabs.Visible = false; _rightIds.Clear(); return; }
 
-            // _rightSel 是工具 id（0~3），选项卡里是压缩后的位置，这里做一次映射
-            int sel = ids.IndexOf(_rightSel);
-            if (sel < 0) { sel = 0; _rightSel = ids[0]; }
+            int sel = opened.FindIndex(delegate (RightTool t) { return t.Id == _rightSel; });
+            if (sel < 0) { sel = 0; _rightSel = opened[0].Id; }
+
             _rightIds.Clear();
-            _rightIds.AddRange(ids);
+            var names = new List<string>();
+            for (int i = 0; i < n; i++) { _rightIds.Add(opened[i].Id); names.Add(opened[i].Title); }
 
             int w = _right.ClientSize.Width;
             int h = _right.ClientSize.Height;
 
-            // 只要开着工具就显示选项卡（单个工具也显示），关闭按钮在 tab 右侧的 × 上
-            _rightTabs.Visible = n > 0;
-            if (n > 0)
-            {
-                _rightTabs.Dock = DockStyle.None;
-                _rightTabs.Bounds = new Rectangle(0, 0, w, RightTabsH);
-                _rightTabs.SetItems(names, sel);
-            }
-            int top = RightTabsH;
+            _rightTabs.Visible = true;
+            _rightTabs.Dock = DockStyle.None;
+            _rightTabs.Bounds = new Rectangle(0, 0, w, RightTabsH);
+            _rightTabs.SetItems(names, sel);
 
+            int top = RightTabsH;
             for (int i = 0; i < n; i++)
             {
-                var c = tools[i];
-                c.Dock = DockStyle.None;
-                c.Visible = (i == sel);
-                c.Bounds = new Rectangle(0, top, w, Math.Max(80, h - top));
+                var ctl = opened[i].Panel;
+                ctl.Dock = DockStyle.None;
+                ctl.Visible = (i == sel);
+                ctl.Bounds = new Rectangle(0, top, w, Math.Max(80, h - top));
             }
         }
 
@@ -408,7 +439,8 @@ namespace DDTDesktop
         void RefreshRoomKeep()
         {
             bool any = false;
-            foreach (var t in _tabs) if (t.Panel != null && t.Panel.RoomReadyAuto) { any = true; break; }
+            if (IsToolOpen(ToolPass))
+                foreach (var t in _tabs) if (t.Panel != null && t.Panel.RoomReadyAuto) { any = true; break; }
             GamePanel.KeepRendering = any;
             SaveRoomAutoUsers();
             try
@@ -450,7 +482,8 @@ namespace DDTDesktop
 
         void RoomAutoTick()
         {
-            if (_bossMuted || _roomBusy) return;
+            // 蓄力/瞄准时不要截图：DevTools/PrintWindow 会占渲染线程，长按空格会明显卡顿
+            if (_bossMuted || _roomBusy || SpaceHeld) return;
             GameTab[] snap;
             try
             {
@@ -489,10 +522,22 @@ namespace DDTDesktop
                     }
                     catch { }
                 }
-                if (st == RoomAuto.State.None) { t.RoomLastClick = DateTime.MinValue; continue; }
+                if (st == RoomAuto.State.None)
+                {
+                    t.RoomLastClick = DateTime.MinValue;
+                    t.RoomSeenState = RoomAuto.State.None;
+                    t.RoomSeenCount = 0;
+                    continue;
+                }
 
-                // 不再按"同状态 12 秒冷却"跳过：每轮扫到 开始/准备 就点；
-                // 点完状态会变成取消/None，下一轮自然不会重复点。
+                // 连续两轮扫到同一状态才点：单帧误判（战斗特效/动画瞬间蒙对）不会触发点击
+                if (st != t.RoomSeenState) { t.RoomSeenState = st; t.RoomSeenCount = 1; continue; }
+                t.RoomSeenCount++;
+                if (t.RoomSeenCount < 2) continue;
+
+                // 同一状态 10 秒内只点一次：点了没反应就等下一轮；点了生效（状态变了）会自然重置。
+                // 之前去掉冷却后，误判/点击没生效时会每秒连点，容易把状态切来切去还影响输入。
+                if (t.RoomLastState == st && (now - t.RoomLastClick).TotalSeconds < 10) continue;
 
                 if (gp.ClickAt(click))
                 {
@@ -522,23 +567,22 @@ namespace DDTDesktop
                           : st.LastWindowMode == "min" ? false
                           : st.DefaultFullscreen;
                 SetWindowMode(full);
-                if (Settings.Current.AssistAutoOpen) OpenTool(0);
+                if (Settings.Current.AssistAutoOpen) OpenTool(ToolPass);
             }
             catch { }
             CheckUpdateInBackground();
         }
 
         /// <summary>启动后检查更新：12 小时内查过直接用缓存；有新版本在标题栏亮「新」徽标</summary>
+        bool _updChecking;
+
+        /// <summary>检查更新（每次调用都真查，不再用 12 小时缓存）：启动一次 / 开新标签一次 / 关于页按钮一次</summary>
         void CheckUpdateInBackground()
         {
             try
             {
-                var cached = UpdateCheck.RecentCache();
-                if (cached != null)
-                {
-                    if (cached.HasNew) _tabBar.ShowUpdateBadge(cached.Latest, cached.Url);
-                    return;
-                }
+                if (_updChecking) return;
+                _updChecking = true;
                 UpdateCheck.CheckAsync(delegate (UpdateInfo r)
                 {
                     try
@@ -546,10 +590,11 @@ namespace DDTDesktop
                         if (!IsHandleCreated || IsDisposed) return;
                         BeginInvoke((Action)delegate
                         {
+                            _updChecking = false;
                             if (r.HasNew) _tabBar.ShowUpdateBadge(r.Latest, r.Url);
                         });
                     }
-                    catch { }
+                    catch { _updChecking = false; }
                 });
             }
             catch { }
@@ -582,7 +627,8 @@ namespace DDTDesktop
             bool restore = RoomAutoUsers().Contains(user) && !_roomAutoApplied.Contains(user);
             if (restore) _roomAutoApplied.Add(user);
             gp.RoomReadyAuto = restore;
-            _tabs.Add(new GameTab { User = user, Note = note, Panel = gp });
+            _tabs.Add(new GameTab { User = user, Note = note, Platform = platform, Panel = gp });
+            CheckUpdateInBackground();   // 每开一个新标签检查一次更新（内部有并发保护）
             if (gp.RoomReadyAuto) RefreshRoomKeep();
             _tabBar.AddTab(string.IsNullOrWhiteSpace(note) ? user : note); // 有备注就用备注当标签名
             AppendTabEvent("TABLOGIN " + user + " " + DateTimeOffset.Now.ToUnixTimeMilliseconds());
@@ -590,7 +636,7 @@ namespace DDTDesktop
             SwitchTo(_tabs.Count - 1);
             SetWindowMode(_fullscreen); // 尺寸模式全局保持（最小/完整窗口由标题栏图标切换）
             _workspace.ApplySettings(); // 刷新在线标记
-            if (_passOpen) _pass.RefreshTabs();
+            if (IsToolOpen(ToolPass)) _pass.RefreshTabs();
         }
 
         /// <summary>该缓存目录名是否已被打开中的标签占用（同账号多开才需要 _2/_3）</summary>
@@ -638,7 +684,7 @@ namespace DDTDesktop
             SettingsDialog.ShowSettings(this);   // 变更已在对话框内即时保存
             var s = Settings.Current;
             // 屏距计算被关掉时，已经打开的面板一并收起（窗口宽度随之收回）
-            if (!s.CalcEnabled && _calcOpen) SetCalcVisible(false);
+            if (!s.CalcEnabled && IsToolOpen(ToolCalc)) SetToolOpen(ToolCalc, false);
             // 窗口尺寸由设置页里切换时即时应用，这里不再强行套用默认值（避免只是打开设置窗口尺寸就变）
             _workspace.ApplySettings();
             UpdateMuteState();
@@ -675,11 +721,19 @@ namespace DDTDesktop
 
             // 去重全部交给 GamePanel 的 latch（一次出手只触发一次，标题复位后重新武装）
 
-            // 自动过回合：这个账号开了开关 → 不切屏、不抢焦点，直接给它的页面按一次 P
-            if (gp.AutoBury)
+            // 优先级：多开助手里给这个账号单独选的 > 设置里的全局开关
+            //   账号选了「跟随全局」或托管工具没打开 → 用全局开关决定（开=切屏，关=什么都不做）
+            var beh = gp.Turn;
+            if (!IsToolOpen(ToolPass) || beh == GamePanel.TurnBehavior.FollowGlobal)
+                beh = Settings.Current.AutoSwitchOnTurn ? GamePanel.TurnBehavior.SwitchTab : GamePanel.TurnBehavior.None;
+            if (beh == GamePanel.TurnBehavior.None) return;
+
+            // 1+2 自埋
+            if (beh == GamePanel.TurnBehavior.AutoBury)
             {
                 bool left = _tabs[idx].BuryLeft;
                 _tabs[idx].BuryLeft = !left;
+                UpdateTabBadges();
                 var panel = gp;
                 System.Threading.ThreadPool.QueueUserWorkItem(delegate
                 {
@@ -695,7 +749,7 @@ namespace DDTDesktop
                 return;
             }
 
-            if (gp.AutoPass)
+            if (beh == GamePanel.TurnBehavior.AutoPass)
             {
                 // 记住用户此刻正在看的标签：SendPassKey 会把 CEF 内部焦点给到后台标签，
                 // 不还回来的话键盘输入会落到那个号上（表现为"当前窗口打不了字"）。
@@ -737,7 +791,12 @@ namespace DDTDesktop
                 // （力度帮打的力度框、备忘录），Chromium 也可能把 DOM 焦点还给隐藏 input，
                 // 结果按空格开火触发输入法。这里统一把焦点交给游戏页并清掉 DOM 焦点。
                 try { if (ActiveControl is TextBox) ActiveControl = null; } catch { }
-                try { gp.FocusGame(); gp.ClearDomFocus(); } catch { }
+                try
+                {
+                    gp.FocusGame();
+                    if (Settings.Current.SwitchImeOnTurnSwitch) gp.DisableImeForGame();
+                }
+                catch { }
             }
             try
             {
@@ -773,7 +832,7 @@ namespace DDTDesktop
             _tabs.RemoveAt(idx);
             _tabBar.RemoveTab(idx);
             UpdateMuteState();
-            if (_passOpen) _pass.RefreshTabs();
+            if (IsToolOpen(ToolPass)) _pass.RefreshTabs();
             _workspace.ApplySettings(); // 刷新在线标记
             if (_tabs.Count == 0)
             {
@@ -814,11 +873,31 @@ namespace DDTDesktop
             int sel = _tabBar.Selected;
             if (sel >= 0 && sel < _tabs.Count) activePanel = _tabs[sel].Panel;
             bool autoMulti = Settings.Current.AutoMuteOnMultiOpen && _tabs.Count > 1 && activePanel != null;
+            bool minMute = _minimizedMute && Settings.Current.MuteOnMinimize;
             for (int i = 0; i < _tabs.Count; i++)
             {
-                bool muted = _bossMuted || _tabs[i].Panel.ManualMuted || (autoMulti && _tabs[i].Panel != activePanel);
+                bool muted = _bossMuted || minMute || _tabs[i].Panel.ManualMuted || (autoMulti && _tabs[i].Panel != activePanel);
                 _tabs[i].Panel.ApplyMuted(muted);
                 _tabBar.SetMuted(i, muted);
+            }
+            UpdateTabBadges();
+        }
+
+        /// <summary>同步标签右侧的轻量状态角标：倍速 / 自埋 / 托管 / pass</summary>
+        void UpdateTabBadges()
+        {
+            for (int i = 0; i < _tabs.Count; i++)
+            {
+                GamePanel p = _tabs[i].Panel;
+                string b = "";
+                if (p != null)
+                {
+                    if (p.Speed > 1.001) b = p.Speed.ToString("0.0") + "x";
+                    else if (p.Turn == GamePanel.TurnBehavior.AutoBury) b = "自埋";
+                    else if (p.RoomReadyAuto) b = "托管";
+                    else if (p.Turn == GamePanel.TurnBehavior.AutoPass) b = "pass";
+                }
+                _tabBar.SetBadge(i, b);
             }
         }
 
@@ -846,19 +925,17 @@ namespace DDTDesktop
             UnregisterHotKey(Handle, HotPrev);
             UnregisterHotKey(Handle, HotShot);
             UnregisterHotKey(Handle, HotNext);
-            UnregisterHotKey(Handle, HotMark);
             var s = Settings.Current;
             bool okShot = TryRegisterHotkey(HotShot, s.ShotKey);
             bool okBoss = TryRegisterHotkey(HotBoss, s.BossKey);
             bool okPrev = TryRegisterHotkey(HotPrev, s.PrevTabKey);
             bool okNext = TryRegisterHotkey(HotNext, s.NextTabKey);
-            bool okMark = TryRegisterHotkey(HotMark, "F10");
             try
             {
                 System.IO.File.AppendAllText(
                     Paths.Data("hotkeys.log"),
-                    DateTime.Now.ToString("HH:mm:ss") + string.Format(" boss({0})={1} prev({2})={3} next({4})={5} mark(F10)={6}",
-                        s.BossKey, okBoss, s.PrevTabKey, okPrev, s.NextTabKey, okNext, okMark) + Environment.NewLine);
+                    DateTime.Now.ToString("HH:mm:ss") + string.Format(" shot({0})={1} boss({2})={3} prev({4})={5} next({6})={7}",
+                        s.ShotKey, okShot, s.BossKey, okBoss, s.PrevTabKey, okPrev, s.NextTabKey, okNext) + Environment.NewLine);
             }
             catch { }
         }
@@ -897,22 +974,6 @@ namespace DDTDesktop
             {
                 CycleTab(1);
             }
-            else if (id == HotMark)
-            {
-                WriteTurnMark();
-            }
-        }
-
-        /// <summary>回合标记：把时间戳写入抓包日志，便于离线对齐「回合开始」对应的下行包</summary>
-        void WriteTurnMark()
-        {
-            try
-            {
-                string path = Paths.Data("socket_capture.log");
-                string line = DateTime.Now.ToString("HH:mm:ss") + "." + DateTime.Now.Millisecond.ToString("000") + " MARK turn-start" + Environment.NewLine;
-                System.IO.File.AppendAllText(path, line);
-            }
-            catch { }
         }
 
         /// <summary>老板键：静音所有标签 + 启动器整体隐藏（再按恢复显示并解除老板静音）</summary>
@@ -989,7 +1050,8 @@ namespace DDTDesktop
             FormBorderStyle = FormBorderStyle.None;
             int chromeH = _tabBar.Height; // 标题栏与标签栏已合并为一行
             double zoom = 1.0;
-            var scr = Screen.FromControl(this).Bounds;
+            // 用 WorkingArea：Bounds 包含任务栏区域，1080p/1366×768 上完整窗口底部会被任务栏遮住
+            var scr = Screen.FromControl(this).WorkingArea;
             Size target;
 
             if (full)
@@ -1041,6 +1103,21 @@ namespace DDTDesktop
             Invalidate(true);
         }
 
+        /// <summary>窗口加宽/展开侧栏后若超出屏幕右/下边界，平移回工作区，避免被裁掉</summary>
+        void KeepInsideWorkingArea()
+        {
+            try
+            {
+                var wa = Screen.FromControl(this).WorkingArea;
+                int x = Math.Min(Left, wa.Right - Width);
+                int y = Math.Min(Top, wa.Bottom - Height);
+                x = Math.Max(wa.Left, x);
+                y = Math.Max(wa.Top, y);
+                if (x != Left || y != Top) Location = new Point(x, y);
+            }
+            catch { }
+        }
+
         // 兼容旧调用名
         public void SetFullscreen(bool fs)
         {
@@ -1090,7 +1167,7 @@ namespace DDTDesktop
                 UnregisterHotKey(Handle, HotBoss);
                 UnregisterHotKey(Handle, HotPrev);
                 UnregisterHotKey(Handle, HotNext);
-                UnregisterHotKey(Handle, HotMark);
+                UnregisterHotKey(Handle, HotShot);
             }
             catch { }
 
@@ -1110,6 +1187,15 @@ namespace DDTDesktop
         {
             base.OnResize(e);
             if (_tabBar == null || _tabs == null) return; // 构造期 ClientSize 赋值会先触发 Resize
+
+            // 最小化/还原：按设置决定是否全局静音
+            bool min = WindowState == FormWindowState.Minimized;
+            if (min != _minimizedMute)
+            {
+                _minimizedMute = min;
+                UpdateMuteState();
+            }
+
             if (WindowState == FormWindowState.Minimized) return;
             int idx = _tabBar.Selected;
             if (idx != TabBar.HomeIndex && idx >= 0 && idx < _tabs.Count)
@@ -1132,7 +1218,10 @@ namespace DDTDesktop
                 base.WndProc(ref m);
                 if ((int)m.Result == 1 /*HTCLIENT*/)
                 {
-                    var pt = PointToClient(new Point(m.LParam.ToInt32() & 0xFFFF, (m.LParam.ToInt32() >> 16) & 0xFFFF));
+                    // 必须按有符号 short 解析：副屏在主屏左侧/上方时坐标为负，
+                    // 只取无符号低 16 位会变成 65xxx，右侧/底部缩放命中全部失效。
+                    int lp = m.LParam.ToInt32();
+                    var pt = PointToClient(new Point((short)(lp & 0xFFFF), (short)((lp >> 16) & 0xFFFF)));
                     if (pt.X > ClientSize.Width - 16 && pt.Y > ClientSize.Height - 16)
                         m.Result = (IntPtr)17 /*HTBOTTOMRIGHT*/;
                 }
@@ -1161,6 +1250,12 @@ namespace DDTDesktop
                 MessageBox.Show("运行库初始化失败：" + Environment.NewLine + ex.Message, "Better DDT Desktop");
                 return;
             }
+            // 启动前确认 VC++ 2015-2022 (x86) 运行库可用：
+            // 发行包已把 msvcp140 / vcruntime140 放在运行库目录（应用本地部署），
+            // 正常直接通过；缺失时才提示安装/下载，避免以"启动失败"收场。
+            try { if (!VcRuntime.Ensure()) return; }
+            catch { }
+
             try { Run(); }
             catch (Exception ex)
             {
@@ -1180,6 +1275,26 @@ namespace DDTDesktop
             catch { }
         }
 
+        /// <summary>读取 pepflashplayer.dll 的真实版本，避免用户换用 32.x 后版本号不匹配</summary>
+        static string DetectFlashVersion()
+        {
+            try
+            {
+                if (File.Exists(Paths.FlashPath))
+                {
+                    var v = System.Diagnostics.FileVersionInfo.GetVersionInfo(Paths.FlashPath).FileVersion;
+                    if (!string.IsNullOrWhiteSpace(v))
+                    {
+                        // 有些版本号是 26.0.0.151 或 32,0,0,465，统一成点分格式
+                        v = v.Replace(',', '.').Trim();
+                        if (v.Contains(".")) return v.TrimEnd('.');
+                    }
+                }
+            }
+            catch { }
+            return "26.0.0.151";
+        }
+
         static void Run()
         {
             var settings = new CefSettings
@@ -1193,7 +1308,7 @@ namespace DDTDesktop
                 LogFile = Paths.Data("cef_debug.log"),
             };
             settings.CefCommandLineArgs.Add("ppapi-flash-path", Paths.FlashPath);
-            settings.CefCommandLineArgs.Add("ppapi-flash-version", "26.0.0.151");
+            settings.CefCommandLineArgs.Add("ppapi-flash-version", DetectFlashVersion());
             settings.CefCommandLineArgs.Add("allow-outdated-plugins", "1");
             settings.CefCommandLineArgs.Add("plugin-policy", "allow");
             settings.CefCommandLineArgs.Add("run-all-flash-in-allow-listing", "1");

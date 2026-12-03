@@ -18,6 +18,10 @@ namespace DDTDesktop
         public bool ConfirmReload = true; // 刷新游戏前确认
         public bool F11Enabled = true;    // F11 切窗口尺寸
         public bool AutoMuteOnMultiOpen = true; // 多开时自动静音非当前标签
+        /// <summary>窗口最小化时全局静音（默认关）</summary>
+        public bool MuteOnMinimize;
+        /// <summary>自动切屏后把输入法切到英文（默认开）</summary>
+        public bool SwitchImeOnTurnSwitch = true;
         /// <summary>多开时每个标签独立渲染进程（Chromium --process-per-tab）：更流畅但内存占用更高，需重启生效</summary>
         public bool TabIsolation = true;   // 默认开启：每个标签独立渲染进程（多开更流畅）
         /// <summary>房间内自动准备/开始（旧全局开关，保留兼容）</summary>
@@ -74,10 +78,11 @@ namespace DDTDesktop
                     s.ConfirmReload = Attr(el, "ConfirmReload", s.ConfirmReload);
                     s.F11Enabled = Attr(el, "F11Enabled", s.F11Enabled);
                     s.AutoMuteOnMultiOpen = Attr(el, "AutoMuteOnMultiOpen", s.AutoMuteOnMultiOpen);
+                    s.MuteOnMinimize = Attr(el, "MuteOnMinimize", s.MuteOnMinimize);
+                    s.SwitchImeOnTurnSwitch = Attr(el, "SwitchImeOnTurnSwitch", s.SwitchImeOnTurnSwitch);
                     s.TabIsolation = Attr(el, "TabIsolation", s.TabIsolation);
                     s.RoomAuto = Attr(el, "RoomAuto", s.RoomAuto);
                     s.AssistAutoOpen = Attr(el, "AssistAutoOpen", s.AssistAutoOpen);
-                    s.RoomAuto = Attr(el, "RoomAuto", s.RoomAuto);
                     s.CacheSizeMb = Int(el, "CacheSizeMb", s.CacheSizeMb);
                     s.BossKey = Str(el, "BossKey", s.BossKey);
                     s.PrevTabKey = Str(el, "PrevTabKey", s.PrevTabKey);
@@ -111,10 +116,11 @@ namespace DDTDesktop
                     new XAttribute("ConfirmReload", ConfirmReload),
                     new XAttribute("F11Enabled", F11Enabled),
                     new XAttribute("AutoMuteOnMultiOpen", AutoMuteOnMultiOpen),
+                    new XAttribute("MuteOnMinimize", MuteOnMinimize),
+                    new XAttribute("SwitchImeOnTurnSwitch", SwitchImeOnTurnSwitch),
                     new XAttribute("TabIsolation", TabIsolation),
                     new XAttribute("RoomAuto", RoomAuto),
                     new XAttribute("AssistAutoOpen", AssistAutoOpen),
-                    new XAttribute("RoomAuto", RoomAuto),
                     new XAttribute("CacheSizeMb", CacheSizeMb),
                     new XAttribute("BossKey", BossKey ?? ""),
                     new XAttribute("PrevTabKey", PrevTabKey ?? ""),
@@ -125,7 +131,17 @@ namespace DDTDesktop
                     new XAttribute("PowerAssistBiasMs3", PowerAssistBiasMs),
                     new XAttribute("CalcTapFire", CalcTapFire)).Save(FilePath);
             }
-            catch { }
+            catch (Exception ex)
+            {
+                // 保存失败必须留痕，否则设置修改重启后就"静默丢失"，很难排查
+                try
+                {
+                    Directory.CreateDirectory(Paths.DataDir);
+                    File.AppendAllText(Paths.Data("settings_error.log"),
+                        DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " save failed: " + ex + Environment.NewLine);
+                }
+                catch { }
+            }
         }
 
         static string Str(XElement el, string name, string def)

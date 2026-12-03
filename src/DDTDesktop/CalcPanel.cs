@@ -14,7 +14,7 @@ namespace DDTDesktop
     {
         const int HeadH = 8;   // 标题已去掉（tab 上已标明），只留一条分隔线
 
-        readonly IconButton _closeBtn = new IconButton();
+        readonly IconGlyphButton _closeBtn = new IconGlyphButton { Kind = Icons.Kind.Close };
         readonly Label _lblTeam = new Label();
         readonly Label _lblMe = new Label();
         readonly Label _lblFoeRed = new Label();
@@ -35,7 +35,7 @@ namespace DDTDesktop
         readonly MiniMapCanvas _map = new MiniMapCanvas();
         readonly StyleTags _tags = new StyleTags();
         readonly WindTable _windTable = new WindTable();
-        readonly CheckBox _tapFire = new CheckBox();
+        readonly CheckBox _tapFire = new DarkCheckBox();
         List<WindTable.Row> _rows = new List<WindTable.Row>();
         bool _tapFiring;
         const string NL = "\n";
@@ -108,7 +108,6 @@ namespace DDTDesktop
             _detail.MouseUp += delegate { ReturnFocusToGame(); };
 
             _closeBtn.Text = "\uE8BB";
-            _closeBtn.Font = new Font("Segoe MDL2 Assets", 10F);
             _closeBtn.Size = new Size(30, 26);
             _closeBtn.ForeColor = Theme.TextDim;
             _closeBtn.BackColor = Theme.Panel;

@@ -23,12 +23,12 @@ namespace DDTDesktop
         public event EventHandler CloseRequested;
         public Func<GamePanel> GetActivePanel;
 
-        readonly IconButton _closeBtn = new IconButton();
+        readonly IconGlyphButton _closeBtn = new IconGlyphButton { Kind = Icons.Kind.Close };
         readonly Label _title = new Label();
         readonly Label _capPower = new Label();
-        readonly TextBox _power = new TextBox();
+        readonly TextBox _power = new DarkTextBox();
         readonly Label _capBias = new Label();
-        readonly TextBox _bias = new TextBox();
+        readonly TextBox _bias = new DarkTextBox();
         readonly Label _time = new Label();
         readonly Label _hint = new Label();
         readonly Label _status = new Label();
@@ -50,8 +50,7 @@ namespace DDTDesktop
             Controls.Add(_title);
 
             _closeBtn.Text = "\uE8BB";
-            _closeBtn.Font = new Font("Segoe MDL2 Assets", 10F);
-            _closeBtn.Size = new Size(30, 26);
+            _closeBtn.Size = new Size(Dpi.S(30), Dpi.S(26));
             _closeBtn.ForeColor = Theme.TextDim;
             _closeBtn.BackColor = Theme.Panel;
             _closeBtn.FlatStyle = FlatStyle.Flat;
@@ -71,7 +70,6 @@ namespace DDTDesktop
             _power.Text = "95";
             _power.ForeColor = Theme.TextMain;
             _power.BackColor = Theme.Card;
-            _power.BorderStyle = BorderStyle.FixedSingle;
             _power.Font = new Font("Segoe UI", 10F);
             _power.TextAlign = HorizontalAlignment.Center;
             _power.TextChanged += delegate { UpdateTime(); };
@@ -96,7 +94,6 @@ namespace DDTDesktop
             _bias.Text = Settings.Current.PowerAssistBiasMs.ToString();
             _bias.ForeColor = Theme.TextMain;
             _bias.BackColor = Theme.Card;
-            _bias.BorderStyle = BorderStyle.FixedSingle;
             _bias.Font = new Font("Segoe UI", 9F);
             _bias.TextAlign = HorizontalAlignment.Center;
             _bias.TextChanged += delegate { UpdateTime(); };
@@ -245,24 +242,24 @@ namespace DDTDesktop
         {
             base.OnResize(e);
             int w = Math.Max(120, ClientSize.Width);
-            _title.Location = new Point(12, 11);
-            _closeBtn.Location = new Point(w - 38, 7);
+            _title.Location = new Point(Dpi.S(12), Dpi.S(11));
+            _closeBtn.Location = new Point(w - Dpi.S(38), Dpi.S(7));
 
-            int y = 44;
-            _capPower.Location = new Point(14, y);
-            y += 20;
-            _power.SetBounds(14, y, w - 28, 28);
-            y += 36;
-            _time.SetBounds(14, y, w - 28, 20);
-            y += 26;
-            _capBias.SetBounds(14, y, 40, 22);
-            _bias.SetBounds(58, y - 2, 70, 24);
-            y += 32;
-            _hint.SetBounds(14, y, w - 28, 52);
-            y += 60;
-            _run.SetBounds(14, y, w - 28, 32);
-            y += 40;
-            _status.SetBounds(14, y, w - 28, 34);
+            int y = Dpi.S(44);
+            _capPower.Location = new Point(Dpi.S(14), y);
+            y += Dpi.S(20);
+            _power.SetBounds(Dpi.S(14), y, w - Dpi.S(28), Dpi.S(28));
+            y += Dpi.S(36);
+            _time.SetBounds(Dpi.S(14), y, w - Dpi.S(28), Dpi.S(20));
+            y += Dpi.S(26);
+            _capBias.SetBounds(Dpi.S(14), y, Dpi.S(40), Dpi.S(22));
+            _bias.SetBounds(Dpi.S(58), y - Dpi.S(2), Dpi.S(70), Dpi.S(24));
+            y += Dpi.S(32);
+            _hint.SetBounds(Dpi.S(14), y, w - Dpi.S(28), Dpi.S(52));
+            y += Dpi.S(60);
+            _run.SetBounds(Dpi.S(14), y, w - Dpi.S(28), Dpi.S(32));
+            y += Dpi.S(40);
+            _status.SetBounds(Dpi.S(14), y, w - Dpi.S(28), Dpi.S(34));
         }
 
         protected override void OnVisibleChanged(EventArgs e)

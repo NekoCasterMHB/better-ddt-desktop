@@ -5,6 +5,7 @@
 //   系统层面真实焦点不受影响（键盘仍按系统规则走），只是不再通知页面。
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -17,6 +18,13 @@ namespace DDTDesktop
         const int WM_ACTIVATEAPP = 0x001C;
         const int WM_NCACTIVATE = 0x0086;
         const int WM_KILLFOCUS = 0x0008;
+        const int WM_KEYDOWN = 0x0100;
+        const int WM_LBUTTONDOWN = 0x0201;
+        const int WM_LBUTTONDBLCLK = 0x0203;
+        const int WM_IME_SETCONTEXT = 0x0281;
+        const int WM_IME_STARTCOMPOSITION = 0x010D;
+        const int WM_IME_ENDCOMPOSITION = 0x010E;
+        const int WM_IME_COMPOSITION = 0x010F;
 
         delegate IntPtr WndProcDelegate(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
 
@@ -64,6 +72,30 @@ namespace DDTDesktop
             return _hooked.Count;
         }
 
+        static void LogIme(IntPtr h, uint msg, IntPtr w)
+        {
+            try
+            {
+                File.AppendAllText(Paths.Data("ime_state.log"),
+                    DateTime.Now.ToString("HH:mm:ss.fff") + " msg=0x" + msg.ToString("X")
+                    + " w=0x" + w.ToInt64().ToString("X")
+                    + " ime=" + (ImeSwitch.IsDisabled(h) ? "alnum" : "native")
+                    + " cls=" + ClassOf(h) + Environment.NewLine);
+            }
+            catch { }
+        }
+
+        static string ClassOf(IntPtr h)
+        {
+            try
+            {
+                var sb = new StringBuilder(256);
+                GetClassName(h, sb, sb.Capacity);
+                return sb.ToString();
+            }
+            catch { return "?"; }
+        }
+
         static void HookOne(IntPtr hWnd)
         {
             if (_hooked.Contains(hWnd)) return;
@@ -72,6 +104,29 @@ namespace DDTDesktop
             {
                 switch (msg)
                 {
+                    case WM_IME_SETCONTEXT:
+                        // A 方案：用 IME 上下文开关自动判断"游戏里是否有输入框"
+                        bool on = (int)w != 0;
+                        try { ImeSwitch.HandleSetContext(h, on); } catch { }
+                        LogIme(h, msg, w);
+                        break;
+                    case WM_IME_STARTCOMPOSITION:
+                    case WM_IME_ENDCOMPOSITION:
+                        LogIme(h, msg, w);
+                        break;
+                    case WM_LBUTTONDOWN:
+                    case WM_LBUTTONDBLCLK:
+                        // 鼠标点进游戏（尤其聊天框）→ 把输入法还回去，否则输入框里打字会漏给游戏快捷键
+                        try { ImeSwitch.Restore(h); } catch { }
+                        break;
+                    case WM_KEYDOWN:
+                        // 回车视为"要打字"（游戏内聊天）：在 摘掉/恢复 输入法之间切换
+                        if ((int)w == 0x0D)
+                        {
+                            // 只恢复、不主动摘：手动玩时按 Enter 不应该把输入法关掉
+                            try { ImeSwitch.Restore(h); } catch { }
+                        }
+                        break;
                     case WM_ACTIVATE:
                         if (((int)w & 0xFFFF) == 0) return IntPtr.Zero;               // WA_INACTIVE：不通知页面
                         break;

@@ -12,6 +12,7 @@ namespace DDTDesktop
         public const int HomeIndex = -1;
 
         readonly List<string> _titles = new List<string>();
+        readonly List<string> _badges = new List<string>();
         readonly List<bool> _muted = new List<bool>();
         int _selected = HomeIndex;
         int _hotIndex = -2;  // 悬停的 tab（-2 无，-1 首页, >=0 游戏）
@@ -33,11 +34,12 @@ namespace DDTDesktop
         readonly IconButton _updBtn = new IconButton();     // 有新版本时显示「新」徽标
         readonly IconButton _speedBtn = new IconButton();   // 已隐藏：变速改为按标签页独立
         readonly AssistButton _assistBtn = new AssistButton();  // 多开助手（托管面板），高亮+图标
-        readonly IconButton _toolBtn = new IconButton();    // 工具箱（备忘录等）
-        readonly IconButton _setBtn = new IconButton();
-        readonly IconButton _minBtn = new IconButton();
-        readonly IconButton _sizeBtn = new IconButton();
-        readonly IconButton _closeBtn = new IconButton();
+        readonly IconGlyphButton _toolBtn = new IconGlyphButton { Kind = Icons.Kind.Toolbox };    // 工具箱（备忘录等）
+        readonly RoundedButton _bossBtn = new RoundedButton();  // 购买 Boss 战（红色圆角）
+        readonly IconGlyphButton _setBtn = new IconGlyphButton { Kind = Icons.Kind.Settings };
+        readonly IconGlyphButton _minBtn = new IconGlyphButton { Kind = Icons.Kind.Minimize };
+        readonly IconGlyphButton _sizeBtn = new IconGlyphButton { Kind = Icons.Kind.Maximize };
+        readonly IconGlyphButton _closeBtn = new IconGlyphButton { Kind = Icons.Kind.Close };
 
         public event EventHandler<int> TabSelected;
         public event EventHandler<int> TabCloseRequested;
@@ -51,24 +53,46 @@ namespace DDTDesktop
         public event EventHandler MemoRequested;
         public event EventHandler CalcRequested;
         public event EventHandler PowerRequested;
+        public event EventHandler RecordRequested;
         public event EventHandler PassRequested;   // 保留：多开助手按钮走这里
         public event EventHandler AssistRequested; // 顶部「多开助手」按钮
+        public event EventHandler BossRequested;   // 顶部「购买 Boss 战」按钮
         public event EventHandler SettingsRequested;
         public event EventHandler MinimizeRequested;
         public event EventHandler SizeToggleRequested;
         public event EventHandler CloseRequested;
 
-        const int HomeW = 104;
-        const int TabW = 200;
-        const int TabH = 40;
-        const int IconW = 24;
-        const int CloseW = 22;
+        static readonly int HomeW = Dpi.S(104);
+        static readonly int TabMaxW = Dpi.S(200);
+        static readonly int TabMinW = Dpi.S(64);   // 再窄就只剩关闭按钮，没意义
+        static readonly int TabH = Dpi.S(40);
+        static readonly int IconW = Dpi.S(24);
+        static readonly int CloseW = Dpi.S(22);
 
-        // Segoe MDL2 Assets
-        const string ICON_SOUND = "\uE767";
-        const string ICON_MUTE = "\uE74F";
-        const string ICON_REFRESH = "\uE72C";
-        const string ICON_CLOSE = "\uE8BB";
+        /// <summary>
+        /// 标签宽度自适应：可用区 = 右侧按钮组左边界 - 账号库宽度。
+        /// 之前写死 200，默认 1000px 窗口下第 3 个标签就会压到「多开助手/Boss」按钮上。
+        /// </summary>
+        int TabW
+        {
+            get
+            {
+                int count = _titles.Count;
+                if (count <= 0) return TabMaxW;
+
+                // 右侧按钮组最左边界（Boss 键最靠左；更新徽标出现时再往左让）
+                int right = Width - Dpi.S(8) - Dpi.S(420);
+                if (_updBtn.Visible && _updBtn.Left < right) right = _updBtn.Left;
+
+                int avail = right - HomeW - 8;
+                if (avail < TabMinW) avail = TabMinW;
+                int w = avail / count;
+                if (w > TabMaxW) w = TabMaxW;
+                if (w < TabMinW) w = TabMinW;
+                return w;
+            }
+        }
+
 
         // 活跃标签浅色背景（Chrome 风格）
         static readonly Color TabActive = Color.FromArgb(56, 62, 80);
@@ -81,7 +105,7 @@ namespace DDTDesktop
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
             Cursor = Cursors.Hand;
 
-            _updBtn.Size = new Size(34, 28);
+            _updBtn.Size = new Size(Dpi.S(34), Dpi.S(28));
             _updBtn.Text = "新";
             _updBtn.Visible = false;
             _updBtn.Click += delegate
@@ -92,32 +116,34 @@ namespace DDTDesktop
                 }
             };
 
-            foreach (var b in new[] { _updBtn, _speedBtn, _assistBtn, _toolBtn, _setBtn, _minBtn, _sizeBtn, _closeBtn })
+            foreach (var b in new[] { _updBtn, _speedBtn, _assistBtn, _bossBtn, _toolBtn, _setBtn, _minBtn, _sizeBtn, _closeBtn })
             {
                 b.FlatStyle = FlatStyle.Flat;
                 b.FlatAppearance.BorderSize = 0;
                 b.FlatAppearance.MouseOverBackColor = Theme.CardHover;
                 b.BackColor = Theme.Bg;
                 b.ForeColor = Theme.TextDim;
-                b.Font = new Font("Segoe MDL2 Assets", 10.5F);
                 b.Cursor = Cursors.Hand;
-                b.Size = new Size(36, 28);
+                b.Size = new Size(Dpi.S(36), Dpi.S(28));
                 Controls.Add(b);
             }
-            _updBtn.Font = new Font("Microsoft YaHei UI", 8.5F, FontStyle.Bold);  // 循环统一设了 MDL2，中文字体要覆盖回来
-            _setBtn.Text = "\uE713";   // Setting（齿轮）
-            _minBtn.Text = "\uE921";   // ChromeMinimize
-            _sizeBtn.Text = "\uE922";  // ChromeMaximize
-            _closeBtn.Text = "\uE8BB"; // ChromeClose
+            _updBtn.Font = new Font("Microsoft YaHei UI", 8.5F, FontStyle.Bold);
 
             _speedBtn.Visible = false;                    // 全局倍速已废弃
             _assistBtn.Font = new Font("Microsoft YaHei UI", 8.5F, FontStyle.Bold);
-            _assistBtn.Size = new Size(86, 28);
+            _assistBtn.Size = new Size(Dpi.S(86), Dpi.S(28));
             _assistBtn.BackColor = Theme.Accent;
             _assistBtn.ForeColor = Color.White;
             _assistBtn.FlatAppearance.MouseOverBackColor = Theme.AccentHover;
             _assistBtn.Click += delegate { if (AssistRequested != null) AssistRequested(this, EventArgs.Empty); };
-            _toolBtn.Text = "";  // Briefcase（箱子）：工具箱
+            _bossBtn.Text = "购买 Boss 战";
+            _bossBtn.Font = new Font("Microsoft YaHei UI", 8.5F, FontStyle.Bold);
+            _bossBtn.Size = new Size(Dpi.S(112), Dpi.S(28));
+            _bossBtn.BackColor = Color.FromArgb(190, 62, 62);
+            _bossBtn.ForeColor = Color.White;
+            _bossBtn.FlatAppearance.MouseOverBackColor = Color.FromArgb(216, 84, 84);
+            _bossBtn.Click += delegate { if (BossRequested != null) BossRequested(this, EventArgs.Empty); };
+
             _toolBtn.Click += delegate { ShowToolboxMenu(); };
             _setBtn.Click += delegate { if (SettingsRequested != null) SettingsRequested(this, EventArgs.Empty); };
             _minBtn.Click += delegate { if (MinimizeRequested != null) MinimizeRequested(this, EventArgs.Empty); };
@@ -134,14 +160,17 @@ namespace DDTDesktop
 
         void LayoutWindowButtons()
         {
-            int right = Width - 8;
-            _closeBtn.Location = new Point(right - 36, 6);
-            _sizeBtn.Location = new Point(right - 74, 6);
-            _minBtn.Location = new Point(right - 112, 6);
-            _setBtn.Location = new Point(right - 150, 6); // 设置按钮在最小化左侧
-            _toolBtn.Location = new Point(right - 188, 6);    // 工具箱在设置左侧
-            _assistBtn.Location = new Point(right - 286, 6);  // 多开助手（图标+文字）在工具箱左侧
-            _updBtn.Location = new Point(right - 300, 6);     // 更新徽标在多开助手左侧
+            int right = Width - Dpi.S(8);
+            _closeBtn.Location = new Point(right - Dpi.S(36), Dpi.S(6));
+            _sizeBtn.Location = new Point(right - Dpi.S(74), Dpi.S(6));
+            _minBtn.Location = new Point(right - Dpi.S(112), Dpi.S(6));
+            _setBtn.Location = new Point(right - Dpi.S(150), Dpi.S(6)); // 设置按钮在最小化左侧
+            _toolBtn.Location = new Point(right - Dpi.S(188), Dpi.S(6));    // 工具箱在设置左侧
+            _assistBtn.Location = new Point(right - Dpi.S(286), Dpi.S(6));  // 多开助手（图标+文字）在工具箱左侧
+            _bossBtn.Location = new Point(right - Dpi.S(420), Dpi.S(6));    // 购买 Boss 战（红色）在多开助手左侧
+            // 更新徽标紧贴在「购买 Boss 战」左侧（原来写死 right-300，会与 86px 宽的助手按钮重叠 20px；
+            // 助手左侧的空隙只有 22px，放不下 34px 的徽标，所以继续往左让）
+            _updBtn.Location = new Point(_bossBtn.Left - _updBtn.Width - Dpi.S(8), Dpi.S(6));
         }
 
         double _speed = 1.0;
@@ -171,6 +200,7 @@ namespace DDTDesktop
         void ShowToolboxMenu()
         {
             var menu = new ContextMenuStrip { ShowImageMargin = false, BackColor = Theme.Panel };
+            menu.Renderer = new ToolStripProfessionalRenderer(new DarkMenuColorTable()); // 高亮不再用系统亮蓝
 
             // 屏距计算默认隐藏：需在设置→关于里连点项目名 10 次后勾选启用
             if (Settings.Current.CalcEnabled)
@@ -184,23 +214,27 @@ namespace DDTDesktop
             power.Click += delegate { if (PowerRequested != null) PowerRequested(this, EventArgs.Empty); };
             menu.Items.Add(power);
 
+            var rec = new ToolStripMenuItem("操作录制") { ForeColor = Theme.TextMain };
+            rec.Click += delegate { if (RecordRequested != null) RecordRequested(this, EventArgs.Empty); };
+            menu.Items.Add(rec);
+
             var memo = new ToolStripMenuItem("备忘录") { ForeColor = Theme.TextMain };
             memo.Click += delegate { if (MemoRequested != null) MemoRequested(this, EventArgs.Empty); };
             menu.Items.Add(memo);
-            menu.Show(_toolBtn, new Point(0, _toolBtn.Height + 2));
+            menu.Show(_toolBtn, new Point(0, _toolBtn.Height + Dpi.S(2)));
         }
 
         void ShowSpeedMenu()
         {
             var menu = new ContextMenuStrip { ShowImageMargin = false, BackColor = Theme.Panel };
-            var panel = new Panel { Size = new Size(268, 126), BackColor = Theme.Panel };
+            var panel = new Panel { Size = new Size(Dpi.S(268), Dpi.S(126)), BackColor = Theme.Panel };
 
             var label = new Label
             {
                 Text = "全局加速 " + _speed.ToString("0.0") + "x",
                 ForeColor = Theme.TextMain,
                 Font = new Font("Segoe UI", 9.5F, FontStyle.Bold),
-                Location = new Point(12, 8),
+                Location = new Point(Dpi.S(12), Dpi.S(8)),
                 AutoSize = true,
             };
             var hint = new Label
@@ -208,15 +242,15 @@ namespace DDTDesktop
                 Text = "风险提示：变速可能造成音画不同步、掉线或被判定异常",
                 ForeColor = Color.FromArgb(200, 160, 120),
                 Font = new Font("Segoe UI", 8.5F),
-                Location = new Point(12, 84),
-                Size = new Size(244, 34),
+                Location = new Point(Dpi.S(12), Dpi.S(84)),
+                Size = new Size(Dpi.S(244), Dpi.S(34)),
             };
             var tickLo = new Label
             {
                 Text = "1.0x",
                 ForeColor = Theme.TextDim,
                 Font = new Font("Segoe UI", 8F),
-                Location = new Point(14, 60),
+                Location = new Point(Dpi.S(14), Dpi.S(60)),
                 AutoSize = true,
             };
             var tickHi = new Label
@@ -224,7 +258,7 @@ namespace DDTDesktop
                 Text = "3.0x",
                 ForeColor = Theme.TextDim,
                 Font = new Font("Segoe UI", 8F),
-                Location = new Point(228, 60),
+                Location = new Point(Dpi.S(228), Dpi.S(60)),
                 AutoSize = true,
             };
             var bar = new TrackBar
@@ -236,8 +270,8 @@ namespace DDTDesktop
                 SmallChange = 1,
                 LargeChange = 1,
                 TickStyle = TickStyle.BottomRight,
-                Location = new Point(8, 28),
-                Size = new Size(252, 34),
+                Location = new Point(Dpi.S(8), Dpi.S(28)),
+                Size = new Size(Dpi.S(252), Dpi.S(34)),
             };
             // 拖动过程中只更新显示，松手（或键盘停顿 400ms）后再应用变速，避免连续注入/抖动
             _speedDebounce.Interval = 400;
@@ -276,8 +310,8 @@ namespace DDTDesktop
             {
                 Text = "重置",
                 Font = new Font("Segoe UI", 8.5F),
-                Size = new Size(52, 24),
-                Location = new Point(196, 4),
+                Size = new Size(Dpi.S(52), Dpi.S(24)),
+                Location = new Point(Dpi.S(196), Dpi.S(4)),
                 ForeColor = Theme.TextDim,
                 BackColor = Theme.Card,
                 FlatStyle = FlatStyle.Flat,
@@ -297,7 +331,7 @@ namespace DDTDesktop
             panel.Controls.Add(tickHi);
             panel.Controls.Add(hint);
             menu.Items.Add(new ToolStripControlHost(panel) { AutoSize = false, Size = panel.Size });
-            menu.Show(_speedBtn, new Point(0, _speedBtn.Height + 2));
+            menu.Show(_speedBtn, new Point(0, _speedBtn.Height + Dpi.S(2)));
         }
 
         /// <summary>同步尺寸切换图标：完整窗口显示「还原」，最小窗口显示「最大化」</summary>
@@ -320,7 +354,8 @@ namespace DDTDesktop
 
         public void SetFullscreen(bool full)
         {
-            _sizeBtn.Text = full ? "\uE923" : "\uE922";
+            _sizeBtn.Kind = full ? Icons.Kind.Restore : Icons.Kind.Maximize;
+            _sizeBtn.Invalidate();
         }
 
         protected override void OnResize(EventArgs e)
@@ -378,6 +413,7 @@ namespace DDTDesktop
         {
             _titles.Add(title);
             _muted.Add(false);
+            _badges.Add("");
             EnsureOffsets();
             Selected = _titles.Count - 1;
             Invalidate();
@@ -393,11 +429,22 @@ namespace DDTDesktop
             if (idx >= 0 && idx < _muted.Count) { _muted[idx] = muted; Invalidate(); }
         }
 
+        /// <summary>标签右侧轻量状态角标（"托管" / "自埋" / "2.0x"），空字符串表示不显示</summary>
+        public void SetBadge(int idx, string text)
+        {
+            if (idx < 0) return;
+            while (_badges.Count <= idx) _badges.Add("");
+            if (_badges[idx] == (text ?? "")) return;
+            _badges[idx] = text ?? "";
+            Invalidate();
+        }
+
         public void RemoveTab(int idx)
         {
             if (idx < 0 || idx >= _titles.Count) return;
             _titles.RemoveAt(idx);
             _muted.RemoveAt(idx);
+            if (idx < _badges.Count) _badges.RemoveAt(idx);
             EnsureOffsets();
             if (_selected == idx) Selected = HomeIndex;
             else if (_selected > idx) Selected--;
@@ -466,8 +513,10 @@ namespace DDTDesktop
             if (from < 0 || from >= _titles.Count || to < 0 || to >= _titles.Count || from == to) return;
             string title = _titles[from];
             bool muted = _muted[from];
+            string badge = _badges.Count > from ? _badges[from] : "";
             _titles.RemoveAt(from); _titles.Insert(to, title);
             _muted.RemoveAt(from); _muted.Insert(to, muted);
+            if (_badges.Count > from) { _badges.RemoveAt(from); _badges.Insert(Math.Min(to, _badges.Count), badge); }
             EnsureOffsets();
             if (_selected == from) _selected = to;
             else if (from < _selected && to >= _selected) _selected--;
@@ -491,19 +540,19 @@ namespace DDTDesktop
         Rectangle CloseRect(int idx)
         {
             int x0 = HomeW + idx * TabW;
-            return new Rectangle(x0 + TabW - 8 - CloseW, 8, CloseW, TabH - 16);
+            return new Rectangle(x0 + TabW - Dpi.S(8) - CloseW, Dpi.S(8), CloseW, TabH - Dpi.S(16));
         }
 
         Rectangle MuteRect(int idx)
         {
             var c = CloseRect(idx);
-            return new Rectangle(c.X - 4 - IconW, c.Y, IconW, c.Height);
+            return new Rectangle(c.X - Dpi.S(4) - IconW, c.Y, IconW, c.Height);
         }
 
         Rectangle ReloadRect(int idx)
         {
             var m = MuteRect(idx);
-            return new Rectangle(m.X - 2 - IconW, m.Y, IconW, m.Height);
+            return new Rectangle(m.X - Dpi.S(2) - IconW, m.Y, IconW, m.Height);
         }
 
         int HitIcon(Point p, int idx)
@@ -538,7 +587,7 @@ namespace DDTDesktop
             // 拖动换位：按住标签横向移动超过 6px 才进入拖动态（避免影响单击切换）
             if (_pressIdx >= 0 && (e.Button & MouseButtons.Left) != 0)
             {
-                if (!_dragging && (Math.Abs(p.X - _pressPt.X) > 6 || Math.Abs(p.Y - _pressPt.Y) > 6))
+                if (!_dragging && (Math.Abs(p.X - _pressPt.X) > Dpi.S(6) || Math.Abs(p.Y - _pressPt.Y) > Dpi.S(6)))
                     _dragging = true;
                 if (_dragging)
                 {
@@ -634,6 +683,7 @@ namespace DDTDesktop
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             using (var b = new SolidBrush(Theme.Bg))
                 g.FillRectangle(b, 0, 0, Width, Height);
@@ -664,29 +714,29 @@ namespace DDTDesktop
                         bool leftHot = (i == 0) ? (_hotIndex == HomeIndex) : (_hotIndex == i - 1);
                         bool rightHot = (_hotIndex == i);
                         if (!leftActive && !rightActive && !leftHot && !rightHot)
-                            g.DrawLine(pen, x, 12, x, Height - 12);
+                            g.DrawLine(pen, x, Dpi.S(12), x, Height - Dpi.S(12));
                         x += TabW;
                     }
                 }
             }
 
             using (var pen = new Pen(Theme.Border))
-                g.DrawLine(pen, 0, Height - 1, Width, Height - 1);
+                g.DrawLine(pen, 0, Height - Dpi.S(1), Width, Height - Dpi.S(1));
 
             // 被拖动的标签：跟手绘制在最上层，带一点"抬起"阴影
             if (_dragging && _pressIdx >= 0 && _pressIdx < _titles.Count)
             {
-                var shadow = new Rectangle(_dragX + 3, 6, TabW - 4, Height - 10);
+                var shadow = new Rectangle(_dragX + Dpi.S(3), Dpi.S(6), TabW - Dpi.S(4), Height - Dpi.S(10));
                 using (var b = new SolidBrush(Color.FromArgb(70, 0, 0, 0)))
                     Theme.FillRounded(g, shadow, 5, b.Color);
                 DrawTab(g, _dragX, TabW, _titles[_pressIdx], _selected == _pressIdx, false, true, _pressIdx);
-                Theme.DrawRounded(g, new RectangleF(_dragX + 2, 3, TabW - 4, Height - 7), 5, Theme.AccentHover, 1.5f);
+                Theme.DrawRounded(g, new RectangleF(_dragX + Dpi.S(2), Dpi.S(3), TabW - Dpi.S(4), Height - Dpi.S(7)), 5, Theme.AccentHover, 1.5f);
             }
         }
 
         void DrawTab(Graphics g, int x, int w, string title, bool selected, bool hot, bool closable, int idx)
         {
-            var rect = new RectangleF(x + 2, 3, w - 4, Height - 7);
+            var rect = new RectangleF(x + Dpi.S(2), Dpi.S(3), w - Dpi.S(4), Height - Dpi.S(7));
             Color bg = selected ? TabActive : (hot ? Theme.Card : Theme.Bg);
             Theme.FillRounded(g, rect, 5, bg);
 
@@ -695,67 +745,49 @@ namespace DDTDesktop
             {
                 // 首页：MDL2 小房子图标 + 文字（emoji 🏠 在 GDI 下会渲染成方框）
                 using (var b = new SolidBrush(tc))
-                    g.DrawString("\uE80F", new Font("Segoe MDL2 Assets", 10F), b, x + 14, 11);
+                    Icons.Draw(g, Icons.Kind.Home,
+                        new RectangleF(x + Dpi.S(13), Dpi.S(10), Dpi.S(16), Dpi.S(16)), tc, 1f);
                 using (var b = new SolidBrush(tc))
-                    g.DrawString("账号库", new Font("Segoe UI", 10F, selected ? FontStyle.Bold : FontStyle.Regular), b, x + 38, 9);
+                    g.DrawString("账号库", Theme.GetFont("Segoe UI", 10F, selected ? FontStyle.Bold : FontStyle.Regular), b, x + Dpi.S(38), Dpi.S(9));
                 return;
             }
 
             // 多开时非活跃标签不显示 音量/刷新（避免一排标签挤满小图标），只保留关闭
-            bool showAudioIcons = closable && (_titles.Count <= 1 || selected);
-            int closeX = x + w - 8 - CloseW;
-            int muteX = closeX - 4 - IconW;
-            int reloadX = muteX - 2 - IconW;
+            // 宽度不足时（多开标签被压窄）只保留关闭按钮，否则图标会画到标签外
+            bool showAudioIcons = closable && w >= Dpi.S(150) && (_titles.Count <= 1 || selected);
+            int closeX = x + w - Dpi.S(8) - CloseW;
+            int muteX = closeX - Dpi.S(4) - IconW;
+            int reloadX = muteX - Dpi.S(2) - IconW;
             int iconLeft = showAudioIcons ? reloadX : closeX;
-            int textW = closable ? (iconLeft - (x + 12) - 6) : (w - 24);
-            var sf = new StringFormat
-            {
-                Trimming = StringTrimming.EllipsisCharacter,
-                FormatFlags = StringFormatFlags.NoWrap,
-                LineAlignment = StringAlignment.Center,
-            };
+            string badge = (idx >= 0 && idx < _badges.Count) ? _badges[idx] : "";
+            var fBadge = Theme.GetFont("Segoe UI", 7.5F);
+            int badgeW = 0;
+            if (!string.IsNullOrEmpty(badge) && w >= Dpi.S(120))
+                badgeW = (int)Math.Ceiling(g.MeasureString(badge, fBadge).Width) + Dpi.S(6);
+            int textW = closable ? Math.Max(Dpi.S(6), iconLeft - (x + Dpi.S(12)) - Dpi.S(6) - badgeW) : Math.Max(Dpi.S(6), w - Dpi.S(24));
             using (var b = new SolidBrush(tc))
-                g.DrawString(title, new Font("Segoe UI", 10F, selected ? FontStyle.Bold : FontStyle.Regular),
-                    b, new RectangleF(x + 12, 0, textW, Height), sf);
+                g.DrawString(title, Theme.GetFont("Segoe UI", 10F, selected ? FontStyle.Bold : FontStyle.Regular),
+                    b, new RectangleF(x + Dpi.S(12), 0, textW, Height), Theme.SfEllipsisCenter);
+
+            if (badgeW > 0)
+                using (var b = new SolidBrush(Theme.TextDim))
+                    g.DrawString(badge, fBadge, b,
+                        new RectangleF(iconLeft - badgeW, 0, badgeW - Dpi.S(2), Height), Theme.SfEllipsisCenter);
 
             if (closable)
             {
                 if (showAudioIcons)
                 {
-                    DrawIcon(g, new Rectangle(reloadX, 8, IconW, TabH - 16), ICON_REFRESH, (hot && _hotIcon == 2 && _hotIconIdx == idx), tc);
-                    DrawIcon(g, new Rectangle(muteX, 8, IconW, TabH - 16), _muted[idx] ? ICON_MUTE : ICON_SOUND, (hot && _hotIcon == 1 && _hotIconIdx == idx), tc);
+                    DrawIcon(g, new Rectangle(reloadX, Dpi.S(8), IconW, TabH - Dpi.S(16)), Icons.Kind.Refresh, (hot && _hotIcon == 2 && _hotIconIdx == idx), tc);
+                    DrawIcon(g, new Rectangle(muteX, Dpi.S(8), IconW, TabH - Dpi.S(16)), _muted[idx] ? Icons.Kind.Mute : Icons.Kind.Sound, (hot && _hotIcon == 1 && _hotIconIdx == idx), tc);
                 }
-                DrawIcon(g, new Rectangle(closeX, 8, CloseW, TabH - 16), ICON_CLOSE, (hot && _hotIcon == 3 && _hotIconIdx == idx), tc);
+                DrawIcon(g, new Rectangle(closeX, Dpi.S(8), CloseW, TabH - Dpi.S(16)), Icons.Kind.Close, (hot && _hotIcon == 3 && _hotIconIdx == idx), tc);
             }
         }
 
-        /// <summary>按字形实际墨迹范围居中绘制（避免 MDL2 图标与文字基准线不一致）</summary>
-        static void DrawGlyphCentered(Graphics g, RectangleF rect, string glyph, Color color, float emSize)
+        void DrawIcon(Graphics g, Rectangle r, Icons.Kind kind, bool hot, Color normal)
         {
-            using (var path = new GraphicsPath())
-            {
-                var family = new FontFamily("Segoe MDL2 Assets");
-                path.AddString(glyph, family, 0, emSize, new PointF(0, 0), StringFormat.GenericTypographic);
-                var bounds = path.GetBounds();
-                float dx = rect.X + (rect.Width - bounds.Width) / 2f - bounds.X;
-                float dy = rect.Y + (rect.Height - bounds.Height) / 2f - bounds.Y;
-                using (var m = new Matrix())
-                {
-                    m.Translate(dx, dy);
-                    path.Transform(m);
-                }
-                using (var b = new SolidBrush(color))
-                    g.FillPath(b, path);
-            }
-        }
-
-        void DrawIcon(Graphics g, Rectangle r, string glyph, bool hot, Color normal)
-        {
-            using (var b = new SolidBrush(hot ? Theme.Accent : normal))
-            {
-                var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-                g.DrawString(glyph, new Font("Segoe MDL2 Assets", 9.5F), b, r, sf);
-            }
+            Icons.Draw(g, kind, r, hot ? Theme.Accent : normal, 1f);
         }
 
 

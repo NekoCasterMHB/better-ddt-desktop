@@ -23,8 +23,8 @@ namespace DDTDesktop
         /// <summary>由主窗体提供当前在线标签列表</summary>
         public Func<List<PassEntry>> Provider;
 
-        readonly IconButton _closeBtn = new IconButton();
-        readonly CheckBox _autoOpen = new CheckBox();
+        readonly IconGlyphButton _closeBtn = new IconGlyphButton { Kind = Icons.Kind.Close };
+        readonly CheckBox _autoOpen = new DarkCheckBox();
 
         /// <summary>顶部「启动时自动开启」勾选状态</summary>
         public bool AutoOpenOn
@@ -48,8 +48,7 @@ namespace DDTDesktop
                      ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
 
             _closeBtn.Text = "\uE8BB";
-            _closeBtn.Font = new Font("Segoe MDL2 Assets", 10F);
-            _closeBtn.Size = new Size(30, 26);
+            _closeBtn.Size = new Size(Dpi.S(30), Dpi.S(26));
             _closeBtn.ForeColor = Theme.TextDim;
             _closeBtn.BackColor = Theme.Panel;
             _closeBtn.FlatStyle = FlatStyle.Flat;
@@ -73,7 +72,8 @@ namespace DDTDesktop
 
             _list.BackColor = Theme.Panel;
             _list.AutoScroll = true;
-            _list.Location = new Point(0, 62);
+            DarkControls.DarkenScrollbar(_list);
+            _list.Location = new Point(0, Dpi.S(62));
             Controls.Add(_list);
 
             _empty.Text = "没有在线的账号";
@@ -124,10 +124,10 @@ namespace DDTDesktop
         void LayoutChildren()
         {
             int h = Height;
-            _closeBtn.Location = new Point(Width - 38, 7);
-            _autoOpen.Location = new Point(12, 8);
-            _list.Bounds = new Rectangle(0, 36, Width, Math.Max(0, h - 36));
-            _empty.Bounds = new Rectangle(0, 36, Width, Math.Max(0, h - 36));
+            _closeBtn.Location = new Point(Width - Dpi.S(38), Dpi.S(7));
+            _autoOpen.Location = new Point(Dpi.S(12), Dpi.S(8));
+            _list.Bounds = new Rectangle(0, Dpi.S(36), Width, Math.Max(0, h - Dpi.S(36)));
+            _empty.Bounds = new Rectangle(0, Dpi.S(36), Width, Math.Max(0, h - Dpi.S(36)));
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -136,7 +136,7 @@ namespace DDTDesktop
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             using (var pen = new Pen(Theme.Border))
-                g.DrawLine(pen, 0, 34, Width, 34);
+                g.DrawLine(pen, 0, Dpi.S(34), Width, Dpi.S(34));
         }
     }
 
@@ -146,7 +146,7 @@ namespace DDTDesktop
         public readonly PassEntry Entry;
         public event EventHandler Toggled;
 
-        readonly CheckBox _roomChk = new CheckBox();
+        readonly CheckBox _roomChk = new DarkCheckBox();
         readonly StyleTags _turn = new StyleTags();
         readonly SelectBox _speed = new SelectBox();
         static readonly double[] Speeds = { 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0 };
@@ -156,7 +156,7 @@ namespace DDTDesktop
         public PassRow(PassEntry e)
         {
             Entry = e;
-            Height = 150;
+            Height = Dpi.S(150);
             BackColor = Theme.Panel;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
                      ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
@@ -177,8 +177,8 @@ namespace DDTDesktop
             // 回合开始时的动作：做成标签切换（比下拉更直观）
             _turn.BackColor = Theme.Card;
             _turn.ChipBack = Theme.Panel;
-            _turn.SetItems(new[] { "切屏", "自动 pass", "1+2 自埋" },
-                           e.Panel == null ? "切屏" : TurnLabel(e.Panel.Turn));
+            _turn.SetItems(new[] { "跟随全局", "切屏", "自动 pass", "1+2 自埋" },
+                           e.Panel == null ? "跟随全局" : TurnLabel(e.Panel.Turn));
             _turn.SelectedChanged += delegate
             {
                 if (Entry.Panel != null) Entry.Panel.Turn = (GamePanel.TurnBehavior)_turn.SelectedIndex;
@@ -196,6 +196,7 @@ namespace DDTDesktop
             _speed.Changed += delegate
             {
                 if (Entry.Panel != null) SpeedEngine.SetSpeed(Entry.Panel, Speeds[_speed.SelectedIndex]);
+                if (Toggled != null) Toggled(this, EventArgs.Empty);   // 让主窗体刷新标签角标
             };
             Controls.Add(_speed);
         }
@@ -206,31 +207,32 @@ namespace DDTDesktop
             g.SmoothingMode = SmoothingMode.AntiAlias;
             using (var b = new SolidBrush(Theme.Panel)) g.FillRectangle(b, ClientRectangle);
 
-            var card = new RectangleF(6, 3, Width - 12, Height - 8);
+            var card = new RectangleF(Dpi.S(6), Dpi.S(3), Width - Dpi.S(12), Height - Dpi.S(8));
             Theme.FillRounded(g, card, 6, _hot ? Theme.CardHover : Theme.Card);
             Theme.DrawRounded(g, card, 6, Theme.Border, 1f);
 
-            var sf = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
-            using (var nameFont = new Font("Segoe UI", 9.5F, FontStyle.Bold))
+            var sf = Theme.SfEllipsis;
+            var nameFont = Theme.GetFont("Segoe UI", 9.5F, FontStyle.Bold);
             using (var b = new SolidBrush(Theme.TextMain))
             {
                 string title = Entry.Title ?? "";
                 var sz = g.MeasureString(title, nameFont);
-                float tw = Math.Min(sz.Width, Width - 60f);
-                g.DrawString(title, nameFont, b, new RectangleF(16, 8, tw, 18), sf);
+                float tw = Math.Min(sz.Width, Width - Dpi.SF(60f));
+                g.DrawString(title, nameFont, b, new RectangleF(Dpi.S(16), Dpi.S(8), tw, Dpi.S(18)), sf);
                 if (!string.IsNullOrEmpty(Entry.Sub) && Entry.Sub != Entry.Title)
                 {
                     using (var b2 = new SolidBrush(Theme.TextDim))
-                        g.DrawString(Entry.Sub, new Font("Segoe UI", 7.5F), b2,
-                            new RectangleF(16 + tw + 6, 10, Math.Max(20, Width - 30 - tw - 6), 16), sf);
+                        g.DrawString(Entry.Sub, Theme.GetFont("Segoe UI", 7.5F), b2,
+                            new RectangleF(Dpi.S(16) + tw + Dpi.S(6), Dpi.S(10), Math.Max(Dpi.S(20), Width - Dpi.S(30) - tw - Dpi.S(6)), Dpi.S(16)), sf);
                 }
             }
 
             // 标签
             using (var b = new SolidBrush(Theme.TextDim))
             {
-                g.DrawString("回合开始时", new Font("Segoe UI", 8F), b, new RectangleF(16, 62, 120, 16), sf);
-                g.DrawString("倍速", new Font("Segoe UI", 8F), b, new RectangleF(16, 110, 30, 16), sf);
+                var fTiny = Theme.GetFont("Segoe UI", 8F);
+                g.DrawString("回合开始时", fTiny, b, new RectangleF(Dpi.S(16), Dpi.S(62), Dpi.S(120), Dpi.S(16)), sf);
+                g.DrawString("倍速", fTiny, b, new RectangleF(Dpi.S(16), Dpi.S(110), Dpi.S(30), Dpi.S(16)), sf);
             }
         }
 
@@ -238,6 +240,7 @@ namespace DDTDesktop
         {
             switch (t)
             {
+                case GamePanel.TurnBehavior.FollowGlobal: return "跟随全局";
                 case GamePanel.TurnBehavior.AutoPass: return "自动 pass";
                 case GamePanel.TurnBehavior.AutoBury: return "1+2 自埋";
                 default: return "切屏";
@@ -247,10 +250,10 @@ namespace DDTDesktop
         protected override void OnResize(EventArgs e)
         {
             base.OnResize(e);
-            _roomChk.Location = new Point(14, 32);
-            int tw = Math.Max(40, Width - 32);
-            _turn.Bounds = new Rectangle(16, 78, tw, Math.Max(22, _turn.Measure(tw)));
-            _speed.Bounds = new Rectangle(50, 108, 78, 24);
+            _roomChk.Location = new Point(Dpi.S(14), Dpi.S(32));
+            int tw = Math.Max(Dpi.S(40), Width - Dpi.S(32));
+            _turn.Bounds = new Rectangle(Dpi.S(16), Dpi.S(78), tw, Math.Max(Dpi.S(22), _turn.Measure(tw)));
+            _speed.Bounds = new Rectangle(Dpi.S(50), Dpi.S(108), Dpi.S(78), Dpi.S(24));
         }
 
         protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); _hot = true; Invalidate(); }

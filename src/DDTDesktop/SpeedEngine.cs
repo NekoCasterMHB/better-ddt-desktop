@@ -227,12 +227,14 @@ namespace DDTDesktop
             {
                 proc = OpenProcess(PROCESS_ACCESS, false, pid);
                 if (proc == IntPtr.Zero) return false;
-                byte[] pathBytes = System.Text.Encoding.ASCII.GetBytes(dllPath + "\0");
+                // 必须用 Unicode：%TEMP% 路径可能包含中文用户名（如 C:\Users\张三\...），
+                // ASCII 会把中文全部替换成 '?'，导致 LoadLibraryA 找不到 DLL。
+                byte[] pathBytes = System.Text.Encoding.Unicode.GetBytes(dllPath + "\0");
                 remote = VirtualAllocEx(proc, IntPtr.Zero, (UIntPtr)pathBytes.Length, MEM_COMMIT_RESERVE, PAGE_READWRITE);
                 if (remote == IntPtr.Zero) return false;
                 UIntPtr written;
                 if (!WriteProcessMemory(proc, remote, pathBytes, (UIntPtr)pathBytes.Length, out written)) return false;
-                IntPtr loadLib = GetProcAddress(GetModuleHandleA("kernel32.dll"), "LoadLibraryA");
+                IntPtr loadLib = GetProcAddress(GetModuleHandleA("kernel32.dll"), "LoadLibraryW");
                 if (loadLib == IntPtr.Zero) return false;
                 uint tid;
                 thread = CreateRemoteThread(proc, IntPtr.Zero, UIntPtr.Zero, loadLib, remote, 0, out tid);

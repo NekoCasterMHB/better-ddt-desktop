@@ -244,10 +244,10 @@ namespace DDTDesktop
         /// <summary>用户手动静音状态（标签内音量按钮控制）</summary>
         public bool ManualMuted;
 
-        /// <summary>回合开始时的行为（托管面板每账号下拉）</summary>
-        public enum TurnBehavior { SwitchTab = 0, AutoPass = 1, AutoBury = 2 }
+        /// <summary>回合开始时的行为（托管面板每账号选择）；FollowGlobal = 跟随设置里的全局开关</summary>
+        public enum TurnBehavior { FollowGlobal = 0, SwitchTab = 1, AutoPass = 2, AutoBury = 3, None = 9 }
 
-        public TurnBehavior Turn = TurnBehavior.SwitchTab;
+        public TurnBehavior Turn = TurnBehavior.FollowGlobal;
 
         /// <summary>自动P（由 Turn 派生）</summary>
         public bool AutoPass { get { return Turn == TurnBehavior.AutoPass; } }
@@ -494,52 +494,84 @@ namespace DDTDesktop
             if (!RoomAuto.Region(bw, out pts, out cPt)) { diag = "宽度不匹配 W=" + bw; return RoomAuto.State.None; }
 
             Color[] cols = null; string how = "";
+            int cw = 0, ch = 0; string note = "";
 
-            // ① 优先走 DevTools 截图：它按标签各自渲染，能区分后台标签
-            //   （PrintWindow 对被盖住的窗口会取到前台窗口的画面，实测两个号颜色完全一样）
-            byte[] png = CapturePngForAnalysis(1500);
-            if (png != null)
+            // ① 正在看的标签先用 PrintWindow（毫秒级）。DevTools 截图要 1s+，
+            //    还会强制渲染一帧，长按蓄力/走位时会明显卡顿。
+            if (_active)
             {
-                try
-                {
-                    using (var ms = new System.IO.MemoryStream(png))
-                    using (var bmp = new Bitmap(ms))
-                    {
-                        if (bw < 900) bw = bmp.Width;
-                        int bw2 = bmp.Width, bh2 = bmp.Height;
-                        cols = new Color[pts.Length];
-                        bool ok = true;
-                        for (int i = 0; i < pts.Length; i++)
-                        {
-                            if (pts[i].X + 1 >= bw2 || pts[i].Y + 1 >= bh2) { ok = false; break; }
-                            int r = 0, g = 0, b = 0, n = 0;
-                            for (int dy = -1; dy <= 1; dy++)
-                                for (int dx = -1; dx <= 1; dx++)
-                                {
-                                    Color c = bmp.GetPixel(pts[i].X + dx, pts[i].Y + dy);
-                                    r += c.R; g += c.G; b += c.B; n++;
-                                }
-                            cols[i] = Color.FromArgb(r / n, g / n, b / n);
-                        }
-                        int sum = 0;
-                        if (ok) foreach (var c in cols) sum += c.R + c.G + c.B;
-                        if (!ok || sum <= 6 * pts.Length) cols = null;   // 黑帧 = 该标签没出帧
-                        else how = "devtools " + bw2 + "x" + bh2;
-                    }
-                }
-                catch { cols = null; }
+                if (SampleWindowPoints(pts, out cols, out cw, out ch, out note))
+                    how = "printwindow " + cw + "x" + ch;
             }
 
-            // ② 兜底：PrintWindow（可能拿到前台标签的画面，只在前一步失败时用）
-            int cw = 0, ch = 0; string note = "";
+            // ② 后台标签 / 上一步失败：DevTools（按标签各自渲染，能区分后台标签）。
+            //    只截右下角那几个取色点的小区域（clip），比整屏 1000x600 快一个数量级，
+            //    避免每秒整屏截图把渲染线程拖住。
             if (cols == null)
             {
-                if (!SampleWindowPoints(pts, out cols, out cw, out ch, out note))
+                int minX = int.MaxValue, minY = int.MaxValue, maxX = 0, maxY = 0;
+                foreach (var p in pts)
                 {
-                    diag = "取色失败 devtools=空 printwindow=" + note + " ctrl=" + bw + "x" + bh;
-                    return RoomAuto.State.None;
+                    if (p.X < minX) minX = p.X;
+                    if (p.Y < minY) minY = p.Y;
+                    if (p.X > maxX) maxX = p.X;
+                    if (p.Y > maxY) maxY = p.Y;
                 }
-                how = "printwindow " + cw + "x" + ch;
+                const int pad = 8;
+                int cx = Math.Max(0, minX - pad), cy = Math.Max(0, minY - pad);
+                int cwd = (maxX - minX) + pad * 2 + 1, chh = (maxY - minY) + pad * 2 + 1;
+
+                byte[] png = CapturePngClip(cx, cy, cwd, chh, 900);
+                int ox = cx, oy = cy, clipW = cwd, clipH = chh;
+                if (png == null)
+                {
+                    png = CapturePngForAnalysis(1500);   // clip 失败 → 退回整屏
+                    ox = 0; oy = 0;
+                }
+                if (png != null)
+                {
+                    try
+                    {
+                        using (var ms = new System.IO.MemoryStream(png))
+                        using (var bmp = new Bitmap(ms))
+                        {
+                            if (bw < 900) bw = bmp.Width;
+                            int bw2 = bmp.Width, bh2 = bmp.Height;
+                            cols = new Color[pts.Length];
+                            bool ok = true;
+                            for (int i = 0; i < pts.Length; i++)
+                            {
+                                int sx = pts[i].X - ox, sy = pts[i].Y - oy;
+                                if (sx < 1 || sy < 1 || sx + 1 >= bw2 || sy + 1 >= bh2) { ok = false; break; }
+                                int r = 0, g = 0, b = 0, n = 0;
+                                for (int dy = -1; dy <= 1; dy++)
+                                    for (int dx = -1; dx <= 1; dx++)
+                                    {
+                                        Color c = bmp.GetPixel(sx + dx, sy + dy);
+                                        r += c.R; g += c.G; b += c.B; n++;
+                                    }
+                                cols[i] = Color.FromArgb(r / n, g / n, b / n);
+                            }
+                            int sum = 0;
+                            if (ok) foreach (var c in cols) sum += c.R + c.G + c.B;
+                            if (!ok || sum <= 6 * pts.Length) cols = null;   // 黑帧 = 该标签没出帧
+                            else how = "devtools" + (ox != 0 || oy != 0 ? "-clip" : "") + " " + bw2 + "x" + bh2;
+                        }
+                    }
+                    catch { cols = null; }
+                }
+            }
+
+            // ③ 兜底：PrintWindow（活动标签已经试过，不重复）
+            if (cols == null && !_active)
+            {
+                if (SampleWindowPoints(pts, out cols, out cw, out ch, out note))
+                    how = "printwindow " + cw + "x" + ch;
+            }
+            if (cols == null)
+            {
+                diag = "取色失败 printwindow=" + note + " ctrl=" + bw + "x" + bh;
+                return RoomAuto.State.None;
             }
 
             bw = _browser == null ? bw : Math.Max(bw, _browser.Width);
@@ -674,7 +706,8 @@ namespace DDTDesktop
                         DateTime.Now.ToString("HH:mm:ss.fff") + " " + _tag + " " + t + Environment.NewLine);
                     if (TurnSignaled != null) TurnSignaled(this, EventArgs.Empty);
                     // 全局「自动切标签」关了也要给自动过回合留信号：该账号开着 AutoPass 时同样触发
-                    if ((Settings.Current.AutoSwitchOnTurn || AutoPass) && TurnDetected != null)
+                    // 由主窗体按「每账号设置 > 全局开关」决定要不要执行
+                    if (TurnDetected != null)
                         TurnDetected(this, EventArgs.Empty);
                 }
                 catch { }
@@ -826,6 +859,33 @@ namespace DDTDesktop
             catch { return null; }
         }
 
+        /// <summary>只截指定矩形（CSS 像素）的 DevTools 截图，用于房间按钮取色；失败返回 null</summary>
+        public byte[] CapturePngClip(int x, int y, int w, int h, int timeoutMs)
+        {
+            try
+            {
+                lock (_capLock)
+                {
+                    var dt = _dt ?? _browser.GetDevToolsClient();
+                    if (dt == null) return null;
+                    _dt = dt;
+                    var clip = new CefSharp.DevTools.Page.Viewport
+                    {
+                        X = x,
+                        Y = y,
+                        Width = w,
+                        Height = h,
+                        Scale = 1,
+                    };
+                    var task = dt.Page.CaptureScreenshotAsync("png", null, clip, true);
+                    if (!task.Wait(timeoutMs)) return null;
+                    var resp = task.Result;
+                    return resp == null ? null : resp.Data;
+                }
+            }
+            catch { return null; }
+        }
+
         /// <summary>页面缩放（不拉伸 Flash）：1.0 = 100%，0.9 = 90%。用于「完整窗口」完整显示 1600×900 背景图</summary>
         public void SetZoom(double scale)
         {
@@ -836,6 +896,192 @@ namespace DDTDesktop
                 var host = ib == null ? null : ib.GetHost();
                 if (host == null) return;
                 host.SetZoomLevel(Math.Log(scale) / Math.Log(1.2)); // Chromium 每级缩放 1.2 倍
+            }
+            catch { }
+        }
+
+        // ================= 操作录制/回放支持的坐标与输入 =================
+
+        // RECT / GetClientRect 已在上面的房间取色区声明（Left/Top/Right/Bottom），这里直接复用
+        [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hWnd, out RECT r);
+        [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr hWnd, ref POINT p);
+        [DllImport("user32.dll")] static extern IntPtr GetFocus();
+        [DllImport("user32.dll")] static extern bool IsChild(IntPtr parent, IntPtr child);
+        [StructLayout(LayoutKind.Sequential)]
+        struct POINT { public int X, Y; }
+
+        /// <summary>该标签的渲染窗口句柄（操作录制的坐标基准）</summary>
+        public IntPtr GetRenderWidgetHandle()
+        {
+            try { return FindRenderWidget(_browser == null ? IntPtr.Zero : _browser.Handle); }
+            catch { return IntPtr.Zero; }
+        }
+
+        /// <summary>游戏画面尺寸（渲染窗口客户区，= 录制坐标的取值范围）</summary>
+        public Size GetSurfaceSize()
+        {
+            IntPtr h = GetRenderWidgetHandle();
+            RECT r;
+            if (h != IntPtr.Zero && GetClientRect(h, out r)) return new Size(r.Right, r.Bottom);
+            try { return _browser == null ? new Size(1000, 600) : _browser.Size; }
+            catch { return new Size(1000, 600); }
+        }
+
+        /// <summary>屏幕坐标 → 游戏画面客户区坐标</summary>
+        public bool ScreenToSurface(Point screen, out Point surface)
+        {
+            surface = Point.Empty;
+            IntPtr h = GetRenderWidgetHandle();
+            if (h == IntPtr.Zero) return false;
+            var p = new POINT { X = screen.X, Y = screen.Y };
+            if (!ScreenToClient(h, ref p)) return false;
+            surface = new Point(p.X, p.Y);
+            return true;
+        }
+
+        /// <summary>游戏画面在屏幕上的矩形（用于判断鼠标是否在游戏区域内）</summary>
+        public bool GetSurfaceScreenRect(out Rectangle rect)
+        {
+            rect = Rectangle.Empty;
+            IntPtr h = GetRenderWidgetHandle();
+            if (h == IntPtr.Zero) return false;
+            RECT r;
+            if (!GetWindowRect(h, out r)) return false;
+            rect = new Rectangle(r.Left, r.Top, Math.Max(1, r.Right - r.Left), Math.Max(1, r.Bottom - r.Top));
+            return true;
+        }
+
+        /// <summary>页面缩放比例（CDP 的坐标是 CSS 像素，需要 clientPx / scale）</summary>
+        public double GetPageScale()
+        {
+            try
+            {
+                var ib = _browser == null ? null : _browser.GetBrowser();
+                var host = ib == null ? null : ib.GetHost();
+                if (host == null) return 1.0;
+                return Math.Pow(1.2, host.GetZoomLevel());
+            }
+            catch { return 1.0; }
+        }
+
+        /// <summary>键盘焦点是否在游戏页上（录制键盘事件时过滤用）</summary>
+        public bool HasInputFocus()
+        {
+            try
+            {
+                IntPtr f = GetFocus();
+                if (f == IntPtr.Zero || _browser == null) return false;
+                IntPtr root = _browser.Handle;
+                IntPtr rw = GetRenderWidgetHandle();
+                return f == rw || f == root || IsChild(root, f);
+            }
+            catch { return false; }
+        }
+
+        CefSharp.DevTools.DevToolsClient _inputDt;
+        readonly object _inputLock = new object();
+
+        CefSharp.DevTools.Input.InputClient InputClient
+        {
+            get
+            {
+                var dt = _inputDt ?? (_browser == null ? null : _browser.GetDevToolsClient());
+                _inputDt = dt;
+                return dt == null ? null : dt.Input;
+            }
+        }
+
+        /// <summary>拖拽时按住的鼠标键掩码（CDP buttons：1=左 2=右 4=中）</summary>
+        public static int MouseMask(string button)
+        {
+            if (button == "right") return 2;
+            if (button == "middle") return 4;
+            return 1;
+        }
+
+        static CefSharp.DevTools.Input.MouseButton MouseBtn(string button)
+        {
+            if (button == "none") return CefSharp.DevTools.Input.MouseButton.None;
+            if (button == "right") return CefSharp.DevTools.Input.MouseButton.Right;
+            if (button == "middle") return CefSharp.DevTools.Input.MouseButton.Middle;
+            return CefSharp.DevTools.Input.MouseButton.Left;
+        }
+
+        Point ToCss(Point client)
+        {
+            double s = GetPageScale();
+            if (s <= 0) s = 1.0;
+            return new Point((int)Math.Round(client.X / s), (int)Math.Round(client.Y / s));
+        }
+
+        /// <summary>CDP 鼠标事件（画面坐标）。必须从后台线程调；失败返回 false，由调用方决定是否回退。</summary>
+        public bool PlaybackMouse(string type, Point clientPt, string button, int clickCount, int buttonsMask,
+                                  long deltaX, long deltaY, int timeoutMs)
+        {
+            try
+            {
+                var input = InputClient;
+                if (input == null) return false;
+                Point p = ToCss(clientPt);
+                lock (_inputLock)
+                {
+                    var task = input.DispatchMouseEventAsync(type, p.X, p.Y, null, null,
+                        type == "mouseMoved" ? (CefSharp.DevTools.Input.MouseButton?)null : MouseBtn(button),
+                        buttonsMask, clickCount, deltaX, deltaY, null);
+                    return task.Wait(timeoutMs);
+                }
+            }
+            catch { return false; }
+        }
+
+        /// <summary>CDP 键盘事件（画面坐标无关）。失败返回 false。</summary>
+        public bool PlaybackKey(int vk, bool down, int mods, int timeoutMs)
+        {
+            int m = 0;
+            if ((mods & 4) != 0) m |= 1;      // CDP: Alt=1
+            if ((mods & 1) != 0) m |= 2;      // Ctrl=2
+            if ((mods & 2) != 0) m |= 8;      // Shift=8
+            try
+            {
+                var input = InputClient;
+                if (input == null) return false;
+                lock (_inputLock)
+                {
+                    var task = input.DispatchKeyEventAsync(
+                        down ? "rawKeyDown" : "keyUp", m, null, null, null, null, null, null,
+                        vk, vk, false, false, false, 0, null);
+                    return task.Wait(timeoutMs);
+                }
+            }
+            catch { return false; }
+        }
+
+        /// <summary>CDP 失败时的兜底：PostMessage 到渲染窗口（客户区坐标）</summary>
+        public void PlaybackMouseFallback(string type, Point clientPt, string button, int buttonsMask)
+        {
+            try
+            {
+                IntPtr h = GetRenderWidgetHandle();
+                if (h == IntPtr.Zero) return;
+                IntPtr lp = (IntPtr)(((clientPt.Y & 0xFFFF) << 16) | (clientPt.X & 0xFFFF));
+                uint down = button == "right" ? 0x0204u : button == "middle" ? 0x0207u : 0x0201u;
+                uint up = button == "right" ? 0x0205u : button == "middle" ? 0x0208u : 0x0202u;
+                if (type == "mouseMoved") PostMessage(h, 0x0200, (IntPtr)buttonsMask, lp);
+                else if (type == "mousePressed") PostMessage(h, down, (IntPtr)buttonsMask, lp);
+                else if (type == "mouseReleased") PostMessage(h, up, IntPtr.Zero, lp);
+            }
+            catch { }
+        }
+
+        public void PlaybackKeyFallback(int vk, bool down, int mods)
+        {
+            try
+            {
+                IntPtr h = GetRenderWidgetHandle();
+                if (h == IntPtr.Zero) return;
+                int up, dn;
+                KeyLParam((uint)vk, out up, out dn);
+                PostMessage(h, down ? WM_KEYDOWN : WM_KEYUP, (IntPtr)vk, down ? (IntPtr)dn : (IntPtr)up);
             }
             catch { }
         }
@@ -860,18 +1106,21 @@ namespace DDTDesktop
         }
 
         /// <summary>
-        /// 清掉页面里残留的 DOM 焦点（通常是隐藏的 input）。
-        /// 自动切回合把窗口拉到前台时会重新激活浏览器，Chromium 会把焦点还给上次聚焦的元素；
-        /// 如果那是个隐藏输入框，按空格开火就会被输入法吃掉/弹出候选窗。
-        /// 只清焦点，不碰输入法本身（游戏内聊天框仍然正常）。
+        /// 自动切屏把窗口拉到前台后调用：把该标签渲染窗口的输入法切到英文/字母数字模式，
+        /// 避免没有输入框时打字母直接触发中文输入法。
+        /// 之后由 WM_IME_SETCONTEXT 自动在有/无输入框时还原/切回（见 NoDeactivate + ImeSwitch）。
         /// </summary>
-        public void ClearDomFocus()
+        public void DisableImeForGame()
         {
             try
             {
-                var br = _browser;
-                if (br == null || !br.IsBrowserInitialized) return;
-                br.EvaluateScriptAsync("(function(){try{var a=document.activeElement;if(a&&a!==document.body&&a.blur)a.blur();}catch(e){}})()");
+                if (_browser == null || !_browser.IsHandleCreated) return;
+                IntPtr hwnd = _lastRenderHwnd;
+                if (hwnd == IntPtr.Zero || !IsWindow(hwnd)) hwnd = FindRenderWidget(_browser.Handle);
+                if (hwnd == IntPtr.Zero) return;
+                bool ok = ImeSwitch.Disable(hwnd);
+                File.AppendAllText(Paths.Data("turn_switch.log"),
+                    DateTime.Now.ToString("HH:mm:ss.fff") + " " + _tag + " IME alnum=" + ok + Environment.NewLine);
             }
             catch { }
         }

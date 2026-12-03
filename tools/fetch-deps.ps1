@@ -50,10 +50,57 @@ try {
     # CEF 本体（libcef.dll / *.pak / locales / swiftshader …）
     Copy-Item (Join-Path $redist "CEF\*") $cef -Recurse -Force
 
+    # VC++ 2015-2022 x86 运行库：应用本地部署，发行包免安装
+    # 优先用 Visual Studio 的 Redist 目录；没装 VS 时退回系统 SysWOW64（版本更新、向前兼容）
+    $crtCandidates = @()
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+    if (Test-Path $vswhere) {
+        foreach ($i in @(& $vswhere -products * -property installationPath 2>$null)) {
+            if ($i) { $crtCandidates += Get-ChildItem (Join-Path $i "VC\Redist\MSVC") -Directory -ErrorAction SilentlyContinue }
+        }
+    }
+    $crtCandidates += Get-ChildItem "C:\Program Files\Microsoft Visual Studio\2022\*\VC\Redist\MSVC" -Directory -ErrorAction SilentlyContinue
+    $crtCandidates += Get-ChildItem "C:\Program Files (x86)\Microsoft Visual Studio\2019\*\VC\Redist\MSVC" -Directory -ErrorAction SilentlyContinue
+    $crtCandidates += Get-ChildItem "C:\Program Files (x86)\Microsoft Visual Studio\2017\*\VC\Redist\MSVC" -Directory -ErrorAction SilentlyContinue
+
+    $crtDir = $null
+    foreach ($c in ($crtCandidates | Sort-Object Name -Descending)) {
+        $d = Get-ChildItem (Join-Path $c.FullName "x86\Microsoft.VC*.CRT") -Directory -ErrorAction SilentlyContinue |
+             Select-Object -First 1
+        if ($d) { $crtDir = $d; break }
+    }
+    if (-not $crtDir) {
+        $sys = Join-Path $env:WINDIR "SysWOW64"
+        if (Test-Path (Join-Path $sys "msvcp140.dll")) { $crtDir = Get-Item $sys }
+    }
+    if (-not $crtDir) { throw "找不到 VC++ x86 运行库（msvcp140.dll / vcruntime140.dll）" }
+
+    foreach ($f in @("msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll")) {
+        $src = Join-Path $crtDir.FullName $f
+        if (Test-Path $src) { Copy-Item $src $runtime -Force }
+    }
+
+    # Flash（32 位 PPAPI 26.0.0.151）：仓库不含；本地放 libs\flash\，CI 可用 DDT_FLASH_URL 下载
+    $flashDir = Join-Path $Root "libs\flash"
+    $flash = Join-Path $flashDir "pepflashplayer.dll"
+    if (-not (Test-Path $flash) -and $env:DDT_FLASH_URL) {
+        New-Item -ItemType Directory -Force -Path $flashDir | Out-Null
+        Write-Host "下载 Flash（DDT_FLASH_URL）"
+        Invoke-WebRequest -UseBasicParsing -Uri $env:DDT_FLASH_URL -OutFile $flash
+    }
+    if (Test-Path $flash) {
+        $fv = (Get-Item $flash).VersionInfo.FileVersion
+        if (($fv -replace '[^\d]', '') -ne "2600151") { Write-Warning "Flash 版本 $fv，期望 26.0.0.151" }
+    }
+    else {
+        Write-Warning "缺少 libs\flash\pepflashplayer.dll：便携包将打包失败；设置 DDT_FLASH_URL 可自动下载"
+    }
+
     Write-Host "依赖就绪："
     Write-Host "  libs\managed       (编译引用)"
-    Write-Host "  libs\runtime\x86   (CefSharp 运行时)"
+    Write-Host "  libs\runtime\x86   (CefSharp 运行时 + VC++ 运行库)"
     Write-Host "  libs\cef\x86       (CEF 87 二进制)"
+    if (Test-Path $flash) { Write-Host "  libs\flash         (PPAPI Flash 26)" }
 }
 finally {
     if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue }

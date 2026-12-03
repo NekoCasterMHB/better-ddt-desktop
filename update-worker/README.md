@@ -42,3 +42,20 @@ curl -X PUT "https://update.your-domain.com/upload?v=0.8.2&notes=说明" \
 
 `UpdateCheck.cs` 的源顺序（已预留）：Worker `/version` → Gitee `version.json` → 静默。
 Worker 上线并验证后，把 Worker 域名放到第一优先级即可。
+
+## Android 端（同一 Worker，路径区分）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/android/version` | `{version,url,notes,publishedAt}` |
+| GET | `/android/download` / `/android/download/<版本>` | APK（R2 直出） |
+| PUT | `/android/upload?v=1.0.1&notes=…` | 小文件/调试用（Workers 请求体上限约 100MB，282MB 的 APK 请直接写 R2） |
+| PUT | `/android/release` | 只改版本信息（`{version,key,url,notes}`） |
+
+R2 对象布局：`android/BetterDDT-android-v<版本>.apk` + `android/meta/latest.json`。
+
+发版推荐用本仓库脚本（自动 wrangler 直传 + 更新 meta）：
+
+```bash
+python tools/publish_update.py --version 1.0.1 --notes "更新说明"
+```

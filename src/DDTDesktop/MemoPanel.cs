@@ -48,12 +48,12 @@ namespace DDTDesktop
 
     public class MemoPanel : Panel
     {
-        const int HeadH = 40;
-        const int PanelW = 280;
+        static readonly int HeadH = Dpi.S(40);
+        static readonly int PanelW = Dpi.S(280);
 
         readonly MemoBox _box = new MemoBox();
         readonly IconButton _editBtn = new IconButton();
-        readonly IconButton _closeBtn = new IconButton();
+        readonly IconGlyphButton _closeBtn = new IconGlyphButton { Kind = Icons.Kind.Close };
         readonly Timer _saveTimer = new Timer();
         readonly ThinScrollBar _scroll = new ThinScrollBar();
         readonly string _path;
@@ -75,14 +75,14 @@ namespace DDTDesktop
                 Text = "备忘录",
                 ForeColor = Theme.TextMain,
                 Font = new Font("Segoe UI", 10F, FontStyle.Bold),
-                Location = new Point(14, 11),
+                Location = new Point(Dpi.S(14), Dpi.S(11)),
                 AutoSize = true,
             };
             Controls.Add(title);
 
             _editBtn.Text = "编辑";
             _editBtn.Font = new Font("Segoe UI", 9F);
-            _editBtn.Size = new Size(56, 26);
+            _editBtn.Size = new Size(Dpi.S(56), Dpi.S(26));
             _editBtn.ForeColor = Theme.TextMain;
             _editBtn.BackColor = Theme.Card;
             _editBtn.FlatStyle = FlatStyle.Flat;
@@ -91,8 +91,7 @@ namespace DDTDesktop
             Controls.Add(_editBtn);
 
             _closeBtn.Text = "\uE8BB";
-            _closeBtn.Font = new Font("Segoe MDL2 Assets", 10F);
-            _closeBtn.Size = new Size(30, 26);
+            _closeBtn.Size = new Size(Dpi.S(30), Dpi.S(26));
             _closeBtn.ForeColor = Theme.TextDim;
             _closeBtn.BackColor = Theme.Panel;
             _closeBtn.FlatStyle = FlatStyle.Flat;
@@ -226,10 +225,10 @@ namespace DDTDesktop
         {
             base.OnResize(e);
             int w = Width;
-            _closeBtn.Location = new Point(w - 38, 7);
-            _editBtn.Location = new Point(w - 38 - 4 - 56, 7);
-            _box.SetBounds(12, HeadH + 2, Math.Max(40, w - 24), Math.Max(40, Height - HeadH - 6));
-            _scroll.SetBounds(w - 7, HeadH + 4, 6, Math.Max(20, Height - HeadH - 10));
+            _closeBtn.Location = new Point(w - Dpi.S(38), Dpi.S(7));
+            _editBtn.Location = new Point(w - Dpi.S(38) - Dpi.S(4) - _editBtn.Width, Dpi.S(7));
+            _box.SetBounds(Dpi.S(12), HeadH + Dpi.S(2), Math.Max(Dpi.S(40), w - Dpi.S(24)), Math.Max(Dpi.S(40), Height - HeadH - Dpi.S(6)));
+            _scroll.SetBounds(w - Dpi.S(7), HeadH + Dpi.S(4), Dpi.S(6), Math.Max(Dpi.S(20), Height - HeadH - Dpi.S(10)));
             UpdateScroll();
         }
 

@@ -57,12 +57,11 @@ namespace DDTDesktop
             Theme.FillRounded(g, r, 5, _hot ? Theme.CardHover : Theme.Card);
             Theme.DrawRounded(g, r, 5, Theme.Border, 1f);
 
-            var sf = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
             if (Items.Length > 0)
             {
                 using (var b = new SolidBrush(Theme.TextMain))
                     g.DrawString(Items[Math.Max(0, Math.Min(Items.Length - 1, _sel))],
-                        new Font("Segoe UI", 8.5F), b, new RectangleF(9, 3, Width - 32, Height - 6), sf);
+                        Theme.GetFont("Segoe UI", 8.5F), b, new RectangleF(9, 3, Width - 32, Height - 6), Theme.SfEllipsis);
             }
             // 右侧箭头
             using (var pen = new Pen(Theme.TextDim, 1.4f))
@@ -82,6 +81,7 @@ namespace DDTDesktop
             if (e.Button != MouseButtons.Left || Items.Length == 0) return;
 
             var menu = new ContextMenuStrip { ShowImageMargin = false, BackColor = Theme.Panel };
+            menu.Renderer = new ToolStripProfessionalRenderer(new DarkMenuColorTable()); // 与其它菜单统一暗色
             for (int i = 0; i < Items.Length; i++)
             {
                 int idx = i;
