@@ -1319,6 +1319,10 @@ namespace DDTDesktop
             settings.CefCommandLineArgs.Add("allow-outdated-plugins", "1");
             settings.CefCommandLineArgs.Add("plugin-policy", "allow");
             settings.CefCommandLineArgs.Add("run-all-flash-in-allow-listing", "1");
+            // 游戏视口固定 1000×600 物理像素（Flash 也是这个尺寸）：必须让 Chromium 也保持
+            // 1 CSS px = 1 物理 px。否则 Windows 125%/150%/200% 缩放会让 CEF 的 device scale factor
+            // 变成 1.25/1.5/2，页面 CSS 视口缩成 800×480 / 667×400，1000×600 的 Flash 就被裁掉。
+            settings.CefCommandLineArgs["force-device-scale-factor"] = "1";
             settings.CefCommandLineArgs["disable-features"] = "PreferHtmlOverPlugins,BlockSmallPlugins,PluginPlaceholder,CalculateNativeWinOcclusion";
             // 多开托管：后台/被遮挡的标签也要正常出帧，否则截图是空的
             settings.CefCommandLineArgs["disable-backgrounding-occluded-windows"] = "1";

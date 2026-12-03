@@ -664,6 +664,27 @@ namespace DDTDesktop
             {
                 if (!_browser.IsBrowserInitialized) return;
                 try { NoDeactivate.Hook(Handle); } catch { }
+                // 高 DPI 诊断：游戏视口必须 1 CSS px = 1 物理 px（Program 里已强制
+                // --force-device-scale-factor=1）。若这里读到 >1，说明缩放没被压住，
+                // 1000×600 的 Flash 会被裁切；把数值写到 Data/display_dpi.log 方便排查。
+                try
+                {
+                    _browser.EvaluateScriptAsync("window.devicePixelRatio").ContinueWith(delegate (System.Threading.Tasks.Task<CefSharp.JavascriptResponse> t)
+                    {
+                        try
+                        {
+                            var r = t.Result;
+                            if (r == null || !r.Success) return;
+                            double dpr = Convert.ToDouble(r.Result);
+                            Directory.CreateDirectory(Paths.DataDir);
+                            File.AppendAllText(Path.Combine(Paths.DataDir, "display_dpi.log"),
+                                DateTime.Now.ToString("HH:mm:ss") + " tag=" + _tag +
+                                " devicePixelRatio=" + dpr.ToString("0.###") + Environment.NewLine);
+                        }
+                        catch { }
+                    });
+                }
+                catch { }
             };
             // 页面标题监控（浏览器标签上显示的那个 document.title）：记录变化，用来核对
             // "轮到我出手" 时标题是否会变。每个标签单独一个文件：Data/title_<tag>.log
