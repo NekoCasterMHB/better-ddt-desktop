@@ -1,0 +1,278 @@
+﻿# Better DDT Desktop 一键发版
+#   编译 → 便携包 → 单文件 exe（桌面）→ 提交 main + 打 tag（CI 出 Release）→ 上传更新服务 → 校验
+#
+# 用法（在仓库根目录或任意目录）：
+#   powershell -ExecutionPolicy Bypass -File tools\release.ps1 -Notes "本次更新说明"
+#   powershell ... tools\release.ps1 -Version 0.11.34 -Notes "..."
+#     可选：-DryRun（只构建不提交/不发版）、-NoWait（不等 CI）、-IncludeWorker（连同 update-worker 一起提交）、
+#           -SkipDesktop（不复制到桌面）、-WaitMinutes 20
+#
+# 约定：
+#   · 版本号只改 src\DDTDesktop\AppInfo.cs；打包脚本、Worker、更新检测都从这里取。
+#   · 提交时逐个路径 add（src / build / docs / tools / README ...），默认不包含 update-worker 与 tools\tmp。
+#   · 单文件 exe 固定以 BetterDDTDesktop.exe 编译（程序集名稳定），再复制成带版本号的文件。
+#   · 正在运行的旧 exe 会锁住 dist\release\BetterDDTDesktop.exe，所以构建输出到临时目录。
+
+param(
+    [string]$Version = "",
+    [string]$Notes = "",
+    [string]$NotesFile = "",
+    [switch]$DryRun,
+    [switch]$NoWait,
+    [switch]$IncludeWorker,
+    [switch]$SkipDesktop,
+    [switch]$SkipHashCheck,
+    [int]$WaitMinutes = 20
+)
+
+$ErrorActionPreference = "Stop"
+$Root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+Set-Location $Root
+
+$UpdateHost = "https://ddt-update.orange-trees.com"
+$AppInfoPath = Join-Path $Root "src\DDTDesktop\AppInfo.cs"
+
+function Step([string]$text) { Write-Host ""; Write-Host "==> $text" -ForegroundColor Cyan }
+function Info([string]$text) { Write-Host "    $text" }
+function Fail([string]$text) { throw $text }
+
+Push-Location $Root
+try {
+    # ---------- 0) 环境检查 ----------
+    Step "环境检查"
+    $csc = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+    if (-not (Test-Path $csc)) { Fail "找不到 csc.exe：$csc" }
+    foreach ($cmd in @("git", "gh", "curl.exe")) {
+        if (-not (Get-Command $cmd -ErrorAction SilentlyContinue)) { Fail "缺少命令：$cmd" }
+    }
+    if (-not $DryRun) {
+        & gh auth status 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0) { Fail "gh 未登录：先执行 gh auth login" }
+    }
+    $tokenPath = Join-Path $Root "update-worker\upload_token.txt"
+    if (-not $DryRun -and -not (Test-Path $tokenPath)) { Fail "缺少 update-worker\upload_token.txt（Worker 上传 token）" }
+
+    # ---------- 1) 版本号 ----------
+    Step "版本号"
+    $appInfo = [IO.File]::ReadAllText($AppInfoPath)
+    if ($Version) {
+        if ($Version -notmatch '^\d+\.\d+\.\d+$') { Fail "版本号格式应为 x.y.z：$Version" }
+        $appInfo = [regex]::Replace($appInfo,
+            '(public const string Version\s*=\s*")[^"]+(")',
+            ('${1}' + $Version + '${2}'))
+        [IO.File]::WriteAllText($AppInfoPath, $appInfo, (New-Object System.Text.UTF8Encoding($true)))
+        Info "已写入 AppInfo.cs：$Version"
+    }
+    $m = [regex]::Match($appInfo, 'public const string Version\s*=\s*"([^"]+)"')
+    if (-not $m.Success) { Fail "AppInfo.cs 里读不到 Version" }
+    $ver = $m.Groups[1].Value
+    Info "发版版本：v$ver"
+
+    if ($NotesFile) {
+        if (-not (Test-Path $NotesFile)) { Fail "找不到说明文件：$NotesFile" }
+        $Notes = [IO.File]::ReadAllText((Resolve-Path $NotesFile).Path, [Text.Encoding]::UTF8)
+    }
+    if ($Notes -notmatch '\S') { $Notes = "常规更新与修复" }
+    $short = ($Notes -split "`r?`n")[0].Trim()
+    if ($short.Length -gt 60) { $short = $short.Substring(0, 60) }
+
+    $branch = (& git rev-parse --abbrev-ref HEAD).Trim()
+    if (-not $DryRun -and $branch -ne "main") { Fail "当前分支是 $branch，请在 main 上发版" }
+    $tagExists = @(& git tag -l "v$ver").Count -gt 0
+    $remoteTag = @(& git ls-remote --tags origin "refs/tags/v$ver").Count -gt 0
+    if (-not $DryRun -and ($tagExists -or $remoteTag)) { Fail "tag v$ver 已存在（本地=$tagExists 远端=$remoteTag）" }
+
+    # ---------- 2) 构建 ----------
+    Step "编译客户端"
+    $buildExe = Join-Path $Root "dist\build\DDTDesktop.exe"
+    & $csc -nologo -target:winexe -platform:x86 -out:$buildExe "@build\sources.rsp"
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $buildExe)) { Fail "csc 编译失败" }
+    Info "dist\build\DDTDesktop.exe"
+
+    Step "组装便携包"
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root "tools\package-portable.ps1")
+    if ($LASTEXITCODE -ne 0) { Fail "package-portable.ps1 失败" }
+    $zip = Join-Path $Root "dist\release\BetterDDTDesktop-v$ver-portable.zip"
+    if (-not (Test-Path $zip)) { Fail "没有生成便携包：$zip" }
+    Info $zip
+
+    Step "构建单文件 exe"
+    $tempOut = Join-Path $env:TEMP ("ddt-release-" + [guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Force -Path $tempOut | Out-Null
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root "tools\build-single-exe.ps1") -OutDir $tempOut
+    if ($LASTEXITCODE -ne 0) { Fail "build-single-exe.ps1 失败" }
+    $builtExe = Join-Path $tempOut "BetterDDTDesktop.exe"
+    if (-not (Test-Path $builtExe)) { Fail "没有生成单文件 exe" }
+    $exe = Join-Path $Root "dist\release\BetterDDTDesktop-v$ver.exe"
+    Copy-Item -LiteralPath $builtExe -Destination $exe -Force
+    Remove-Item -LiteralPath $tempOut -Recurse -Force -ErrorAction SilentlyContinue
+    Info $exe
+
+    $exeHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+    $zipHash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+    $exeLen = (Get-Item -LiteralPath $exe).Length
+    Info ("exe  {0:N1} MB  SHA256 {1}" -f ($exeLen / 1MB), $exeHash)
+    Info ("zip  {0:N1} MB  SHA256 {1}" -f ((Get-Item $zip).Length / 1MB), $zipHash)
+    if ($exeLen -gt 100MB) { Write-Warning "单文件 exe 超过 100MB，Worker /upload 可能被 Cloudflare 拒绝" }
+
+    if ($DryRun) {
+        Write-Host ""
+        Write-Host "DryRun：构建完成，未提交、未发版。" -ForegroundColor Yellow
+        return
+    }
+
+    # ---------- 3) 提交 + 打 tag ----------
+    Step "提交源码"
+    $paths = @(
+        "src",
+        "build/sources.rsp",
+        "docs",
+        ".github",
+        "tools/package-portable.ps1",
+        "tools/build-single-exe.ps1",
+        "tools/release.ps1",
+        "README.md",
+        "assets",
+        "LICENSE"
+    )
+    if ($IncludeWorker) { $paths += "update-worker/src/index.js" }
+    & git add -A -- $paths
+    if ($LASTEXITCODE -ne 0) { Fail "git add 失败" }
+    $staged = @(& git diff --cached --name-only).Count -gt 0
+    if (-not $staged) { Fail "没有可提交的改动（版本号和构建脚本都没变？）" }
+    $left = @(& git status --porcelain | Where-Object { $_ -notmatch 'tools/tmp' })
+    if ($left.Count -gt 0) {
+        Write-Host "    以下改动不纳入本次提交：" -ForegroundColor Yellow
+        $left | ForEach-Object { Write-Host "      $_" -ForegroundColor Yellow }
+    }
+
+    & git commit -m "v$ver：$short"
+    if ($LASTEXITCODE -ne 0) { Fail "git commit 失败" }
+    & git push origin HEAD:main
+    if ($LASTEXITCODE -ne 0) { Fail "git push main 失败" }
+    Info "main 已推送"
+
+    & git tag -a "v$ver" -m "v$ver：$short"
+    if ($LASTEXITCODE -ne 0) { Fail "git tag 失败（本地 tag 已存在？）" }
+    & git push origin "refs/tags/v$ver"
+    if ($LASTEXITCODE -ne 0) { Fail "git push tag 失败" }
+    Info "tag v$ver 已推送（CI 会同时构建便携包 + 单文件 exe）"
+
+    # ---------- 4) GitHub Release（用本地构建产物，避免等 CI） ----------
+    Step "创建 GitHub Release"
+    $body = @"
+## v$ver
+
+$Notes
+
+## 下载（开箱即用）
+
+- 单文件版：本页附件 ``BetterDDTDesktop-v$ver.exe``，双击即用
+- 免安装便携包：本页附件 ``BetterDDTDesktop-v$ver-portable.zip``，解压后双击 ``DDTDesktop.exe``
+- **永久最新版直链**：https://ddt-update.orange-trees.com/latest
+
+已内置 32 位 PPAPI Flash 26.0.0.151 与 VC++ 2015-2022 x86 运行库，仅需 .NET Framework 4.8（Windows 10 1903+ / Windows 11 自带）。
+
+第三方非官方客户端，与游戏运营方无关，使用有账号风险，请自行评估。
+"@
+    $notesFile = Join-Path $env:TEMP "ddt-release-notes-$ver.md"
+    [IO.File]::WriteAllText($notesFile, $body, (New-Object System.Text.UTF8Encoding($false)))
+
+    & gh release view "v$ver" --json tagName 2>&1 | Out-Null
+    if ($LASTEXITCODE -eq 0) {
+        Info "Release 已存在（CI 抢先创建？），改为上传/覆盖附件"
+        & gh release upload "v$ver" $zip $exe --clobber
+    }
+    else {
+        & gh release create "v$ver" --verify-tag --title "v$ver" --notes-file $notesFile $zip $exe
+    }
+    if ($LASTEXITCODE -ne 0) { Fail "创建/更新 GitHub Release 失败" }
+    Info "Release v$ver 已发布"
+
+    # ---------- 5) 上传更新服务 ----------
+    Step "上传更新服务"
+    $token = ([IO.File]::ReadAllText($tokenPath)).Trim()
+    $flatNotes = (($Notes -replace "`r?`n", " ") -replace "\s+", " ").Trim()
+    if ($flatNotes.Length -gt 400) { $flatNotes = $flatNotes.Substring(0, 400) }
+    $q = [Uri]::EscapeDataString($flatNotes)
+    $resp = & curl.exe -sS -X PUT "$UpdateHost/upload?v=$ver&notes=$q" -H "X-Upload-Token: $token" --data-binary "@$exe"
+    if ($LASTEXITCODE -ne 0) { Fail "上传失败（curl 退出码 $LASTEXITCODE）" }
+    if ($resp -notmatch '"ok"\s*:\s*true') { Fail "上传被拒绝：$resp" }
+    Info "Worker 已更新（$ver）"
+
+    # ---------- 6) 校验 ----------
+    Step "校验线上版本"
+    $meta = Invoke-RestMethod -Uri "$UpdateHost/version" -TimeoutSec 30
+    if ($meta.version -ne $ver) { Fail "线上版本是 $($meta.version)，不是 $ver" }
+    Info "/version = $($meta.version)"
+
+    # Worker 不支持 Range 透传，只能整包下载校验 /latest（约 90MB；-SkipHashCheck 可跳过）
+    if (-not $SkipHashCheck) {
+        $tmp = Join-Path $env:TEMP ("ddt-latest-" + [guid]::NewGuid().ToString("N") + ".exe")
+        try {
+            & curl.exe -sS -L --max-time 600 -o $tmp "$UpdateHost/latest"
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path $tmp)) { Fail "/latest 下载失败" }
+            $latestLen = (Get-Item -LiteralPath $tmp).Length
+            if ($latestLen -ne $exeLen) { Fail "/latest 大小 $latestLen ≠ 本地 $exeLen" }
+            $latestHash = (Get-FileHash -LiteralPath $tmp -Algorithm SHA256).Hash
+            if ($latestHash -ne $exeHash) { Fail "/latest SHA256 与本地 exe 不一致" }
+            Info "/latest OK（$latestLen 字节，SHA256 一致）"
+        }
+        finally {
+            Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    # ---------- 7) 部署到桌面 ----------
+    if (-not $SkipDesktop) {
+        Step "复制到桌面"
+        $desktop = [Environment]::GetFolderPath("Desktop")
+        $target = Join-Path $desktop "BetterDDTDesktop.exe"
+        try {
+            Copy-Item -LiteralPath $exe -Destination $target -Force
+        }
+        catch {
+            $target = Join-Path $desktop "BetterDDTDesktop-v$ver.exe"
+            Write-Warning "桌面同名 exe 正被占用，改为 $target"
+            Copy-Item -LiteralPath $exe -Destination $target -Force
+        }
+        $targetHash = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash
+        if ($targetHash -ne $exeHash) { Fail "桌面副本 SHA256 不一致" }
+        Info $target
+        Info "SHA256 $targetHash（与 Release 附件一致）"
+    }
+
+    # ---------- 8) CI 状态 ----------
+    if (-not $NoWait) {
+        Step "等待 CI（最多 $WaitMinutes 分钟，可选 -NoWait 跳过）"
+        $deadline = (Get-Date).AddMinutes($WaitMinutes)
+        $done = $false
+        while ((Get-Date) -lt $deadline) {
+            Start-Sleep -Seconds 20
+            $run = $null
+            try {
+                $runs = & gh run list --workflow=release.yml --limit 10 --json status,conclusion,headBranch 2>$null | ConvertFrom-Json
+                $run = $runs | Where-Object { $_.headBranch -eq "v$ver" } | Select-Object -First 1
+            } catch { }
+            if ($run) {
+                if ($run.status -eq "completed") {
+                    if ($run.conclusion -eq "success") { Info "CI 构建成功（Release 附件已由 CI 刷新）" }
+                    else { Write-Warning "CI 结束但结论是 $($run.conclusion)，请到 Actions 页面查看" }
+                    $done = $true
+                    break
+                }
+                Info "CI 进行中：$($run.status)"
+            }
+        }
+        if (-not $done) { Write-Warning "等待 CI 超时，可稍后到 Actions 页面查看" }
+    }
+
+    Write-Host ""
+    Write-Host "发版完成：v$ver" -ForegroundColor Green
+    Write-Host "  Release : https://github.com/NekoCasterMHB/better-ddt-desktop/releases/tag/v$ver"
+    Write-Host "  更新服务: $UpdateHost/version"
+    Write-Host "  桌面 exe: $([Environment]::GetFolderPath('Desktop'))\BetterDDTDesktop.exe"
+}
+finally {
+    Pop-Location
+}

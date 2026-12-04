@@ -1,7 +1,8 @@
-﻿// Boss 战下单 API 客户端（依据 docs：boss123.ddt7road.cn /api/v1）
-// · 所有响应统一解包 data/result/order
-// · 任意业务接口 401 → 先 refresh 再重放一次
-// · token 存 Data\boss_token.txt（第一行 token，第二行 QQ）
+﻿// DDT Boss 开放接口 v1 客户端
+//   网关：https://boss.ddt7road.cn/{zone}/api/open/v1/...
+//   {zone} ∈ {123, 4, 5}；除 auth/send-code、auth/login 外均需 Authorization: Bearer <token>
+//   所有请求统一带 X-Launcher-App: better_ddt_desktop
+//   Token（ddt_lk_ 开头，30 天滑动）只存本机 Data\boss_token.txt
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -25,11 +26,16 @@ namespace DDTDesktop
 
     public class BossClient
     {
-        public const string BaseUrl = "https://boss123.ddt7road.cn/api/v1";
-        public const string ReferralCode = "JG8M9VAFMR";
+        public const string BaseUrl = "https://boss.ddt7road.cn";
+        public const string LauncherApp = "better_ddt_desktop";   // 会显示在玩家收到的授权邮件里
+
+        public static readonly string[] Zones = { "123", "4", "5" };
 
         public string Token { get; private set; }
         public string QQ { get; private set; }
+        public string Zone { get; private set; }
+        /// <summary>登录时附带的邀请码，来自 Dataoss_referral.txt（不写死在代码/仓库里）</summary>
+        public string ReferralCode { get; private set; }
 
         static BossClient _cur;
         public static BossClient Current { get { if (_cur == null) _cur = new BossClient(); return _cur; } }
@@ -38,24 +44,81 @@ namespace DDTDesktop
 
         static BossClient()
         {
-            try { ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072; } catch { }   // TLS 1.2
+            try { ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072; } catch { }
             try { ServicePointManager.Expect100Continue = false; } catch { }
         }
 
         string TokenPath { get { return Paths.Data("boss_token.txt"); } }
+        string ZonePath { get { return Paths.Data("boss_zone.txt"); } }
+        string ReferralPath { get { return Paths.Data("boss_referral.txt"); } }
 
-        BossClient() { Load(); }
+        BossClient()
+        {
+            Zone = "123";
+            ReferralCode = "";
+            Load();
+        }
 
         void Load()
         {
             try
             {
-                if (!File.Exists(TokenPath)) return;
-                var lines = File.ReadAllLines(TokenPath);
-                if (lines.Length > 0) Token = lines[0].Trim();
-                if (lines.Length > 1) QQ = lines[1].Trim();
+                if (File.Exists(TokenPath))
+                {
+                    var lines = File.ReadAllLines(TokenPath);
+                    if (lines.Length > 0) Token = lines[0].Trim();
+                    if (lines.Length > 1) QQ = lines[1].Trim();
+                }
+                if (File.Exists(ZonePath))
+                {
+                    string z = File.ReadAllText(ZonePath).Trim();
+                    if (z == "123" || z == "4" || z == "5") Zone = z;
+                }
+                // 优先本机 Dataoss_referral.txt（可覆盖），否则用 exe 内嵌的默认邀请码
+                if (File.Exists(ReferralPath))
+                {
+                    string r = File.ReadAllText(ReferralPath).Trim();
+                    if (r.Length > 0 && r.Length <= 32) ReferralCode = r;
+                }
+                if (string.IsNullOrEmpty(ReferralCode))
+                {
+                    try
+                    {
+                        using (var st = typeof(BossClient).Assembly.GetManifestResourceStream("boss_referral.txt"))
+                        {
+                            if (st != null)
+                                using (var sr = new StreamReader(st, Encoding.UTF8))
+                                {
+                                    string r = sr.ReadToEnd().Trim();
+                                    if (r.Length > 0 && r.Length <= 32) ReferralCode = r;
+                                }
+                        }
+                    }
+                    catch { }
+                }
             }
             catch { }
+        }
+
+        public static string ZoneLabel(string zone)
+        {
+            if (zone == "123") return "1-3 合区";
+            if (zone == "4") return "4 区";
+            if (zone == "5") return "5 区";
+            return zone;
+        }
+
+        public static int ZoneIndex(string zone)
+        {
+            for (int i = 0; i < Zones.Length; i++) if (Zones[i] == zone) return i;
+            return 0;
+        }
+
+        public void SelectZone(string zone)
+        {
+            if (zone != "123" && zone != "4" && zone != "5") return;
+            Zone = zone;
+            try { File.WriteAllText(ZonePath, zone); } catch { }
         }
 
         void SaveToken(string token, string qq)
@@ -76,9 +139,21 @@ namespace DDTDesktop
 
         // ---------------- HTTP ----------------
 
-        string Request(string method, string path, object body, bool auth, bool absolute = false, bool visitor = false)
+        string Request(string method, string endpoint, object body, bool auth)
         {
-            string url = absolute ? path : BaseUrl + path;
+            return RequestRaw(method, BaseUrl + "/" + Zone + "/api/open/v1/" + endpoint, body, auth, true);
+        }
+
+        /// <summary>区服官网的公开余量（无需登录，不带 X-Launcher-App）</summary>
+        public Dictionary<string, object> GetPublicAvailability()
+        {
+            string host = Zone == "123" ? "boss123" : Zone == "4" ? "boss4" : "boss5";
+            string url = "https://" + host + ".ddt7road.cn/api/v1/public/boss-availability";
+            return ParseObj(RequestRaw("GET", url, null, false, false));
+        }
+
+        string RequestRaw(string method, string url, object body, bool auth, bool appHeader)
+        {
             var req = (HttpWebRequest)WebRequest.Create(url);
             req.Method = method;
             req.Timeout = 15000;
@@ -86,8 +161,8 @@ namespace DDTDesktop
             req.ContentType = "application/json; charset=utf-8";
             req.Accept = "application/json";
             req.UserAgent = "BetterDDTDesktop/" + AppInfo.Version;
+            if (appHeader) req.Headers["X-Launcher-App"] = LauncherApp;
             if (auth && !string.IsNullOrEmpty(Token)) req.Headers["Authorization"] = "Bearer " + Token;
-            if (visitor) req.Headers["Visitorid"] = VisitorId();
 
             string payload = body == null ? null : _json.Serialize(body);
             if (payload != null)
@@ -118,333 +193,136 @@ namespace DDTDesktop
                     catch { }
                 }
                 int status = resp == null ? 0 : (int)resp.StatusCode;
-                string msg = text, code = null;
+                string msg = "", code = null;
                 try
                 {
                     var d = _json.DeserializeObject(text) as Dictionary<string, object>;
                     if (d != null)
                     {
-                        msg = Str(d, "error") ?? Str(d, "message") ?? Str(d, "detail") ?? text;
-                        code = Str(d, "error_code") ?? Str(d, "code");
+                        msg = Str(d, "message") ?? Str(d, "error");
+                        code = Str(d, "error_code");
                     }
                 }
                 catch { }
-                if (string.IsNullOrEmpty(msg)) msg = ex.Message;
+                if (string.IsNullOrEmpty(msg)) msg = status == 0 ? ex.Message : "HTTP " + status;
                 throw new BossApiException(status, msg, code);
             }
         }
 
-        string RequestAuth(string method, string path, object body)
+        string RequestAuth(string method, string endpoint, object body)
         {
-            try { return Request(method, path, body, true); }
-            catch (BossApiException ex)
+            return Request(method, endpoint, body, true);
+        }
+
+        // ---------------- 接口 ----------------
+
+        public void SendCode(string qq)
+        {
+            Request("POST", "auth/send-code", new { qq_id = qq }, false);
+        }
+
+        /// <summary>验证码登录；referral_code 仅在注册/首次登录时有意义</summary>
+        public void Login(string qq, string code, string referralCode)
+        {
+            var body = new Dictionary<string, object>
             {
-                if (ex.Status == 401 && !string.IsNullOrEmpty(Token) && Refresh()) return Request(method, path, body, true);
-                throw;
-            }
-        }
+                { "qq_id", qq },
+                { "verification_code", code },
+            };
+            if (!string.IsNullOrEmpty(referralCode)) body["referral_code"] = referralCode;
 
-        // ---------------- 登录 / 注册 ----------------
-
-        public void SendCode(string qq, string purpose)
-        {
-            Request("POST", "/auth/code", new { qq_id = qq, purpose = purpose }, false);
-        }
-
-        public void Login(string qq, string code)
-        {
-            string body = Request("POST", "/auth/login", new { qq_id = qq, verification_code = code }, false);
-            var d = Unwrap(body);
+            string text = Request("POST", "auth/login", body, false);
+            var d = ParseObj(text);
             string token = Str(d, "token");
             if (string.IsNullOrEmpty(token)) throw new BossApiException(0, "登录响应里没有 token", "NO_TOKEN");
             SaveToken(token, qq);
         }
 
-        public void Register(string qq, string code)
+        public Dictionary<string, object> Me()
         {
-            string body = Request("POST", "/auth/register", new
+            return ParseObj(RequestAuth("GET", "me", null));
+        }
+
+        public Dictionary<string, object> CreateOrder(int channel, int roomNo, string password, string requestId)
+        {
+            return ParseObj(RequestAuth("POST", "orders", new
             {
-                qq_id = qq,
-                verification_code = code,
-                referral_code = ReferralCode,
-                request_id = Guid.NewGuid().ToString(),
-            }, false);
-            var d = Unwrap(body);
-            string token = Str(d, "token");
-            if (string.IsNullOrEmpty(token)) throw new BossApiException(0, "注册响应里没有 token", "NO_TOKEN");
-            SaveToken(token, qq);
-        }
-
-        public bool Refresh()
-        {
-            try
-            {
-                string body = Request("POST", "/auth/refresh", null, true);
-                var d = Unwrap(body);
-                string token = Str(d, "token");
-                if (string.IsNullOrEmpty(token)) return false;
-                SaveToken(token, QQ);
-                return true;
-            }
-            catch { return false; }
-        }
-
-        // ---------------- 查询 ----------------
-
-        public Dictionary<string, object> GetPoints()
-        {
-            string body = RequestAuth("GET", "/points", null);
-            return Unwrap(body);
-        }
-
-        public double GetPrice()
-        {
-            string body = RequestAuth("GET", "/point-pricing/active", null);
-            var d = Unwrap(body);
-            var preview = Obj(Get(d, "promotion_preview"));
-            if (preview != null)
-            {
-                double est = Num(preview, "estimated_price", -1);
-                if (est > 0) return est;
-            }
-            return Num(d, "current_base_price", 0);
-        }
-
-        /// <summary>免登录：平台余量</summary>
-        public Dictionary<string, object> GetAvailability()
-        {
-            return Unwrap(Request("GET", "/public/boss-availability", null, false));
-        }
-
-        public Dictionary<string, object> CreateOrder(int channel, int room, string password, string requestId)
-        {
-            string body = RequestAuth("POST", "/orders", new
-            {
-                channel_no = channel,
-                room_no = room,
+                channel = channel,
+                room_no = roomNo,
                 room_password = password ?? "",
-                balance_notice_enabled = true,
-                payment_intent = "personal",
                 request_id = requestId,
-            });
-            return Unwrap(body);
+            }));
         }
 
-        public Dictionary<string, object> GetOrder(long id)
+        public Dictionary<string, object> GetOrder(long orderId)
         {
-            return Unwrap(RequestAuth("GET", "/orders/" + id, null));
+            return ParseObj(RequestAuth("GET", "orders/" + orderId, null));
         }
 
-        public List<Dictionary<string, object>> ListOrders()
+        public Dictionary<string, object> CancelOrder(long orderId)
         {
-            string body = RequestAuth("GET", "/orders?limit=20", null);
-            var list = new List<Dictionary<string, object>>();
-            object raw = _json.DeserializeObject(body);
-            var arr = raw as object[];
-            if (arr == null)
-            {
-                var d = Unwrap(body);
-                arr = Get(d, "orders") as object[] ?? Get(d, "items") as object[];
-            }
-            if (arr != null)
-            {
-                foreach (var o in arr)
-                {
-                    var d = o as Dictionary<string, object>;
-                    if (d != null) list.Add(d);
-                }
-            }
-            return list;
+            return ParseObj(RequestAuth("POST", "orders/" + orderId + "/cancel", null));
         }
 
-        public Dictionary<string, object> CancelOrder(long id)
+        public Dictionary<string, object> ListOrders(int limit, int offset)
         {
-            return Unwrap(RequestAuth("POST", "/orders/" + id + "/cancel", null));
-        }
-
-        // ---------------- 充值（支付宝 postpay，对齐站点 /redeem） ----------------
-
-        public const string ShopBase = "https://catfk.com";
-
-        static string _visitor;
-        static string VisitorId()
-        {
-            if (!string.IsNullOrEmpty(_visitor)) return _visitor;
-            try
-            {
-                string f = Paths.Data("boss_visitor.txt");
-                if (File.Exists(f))
-                {
-                    string v = File.ReadAllText(f).Trim();
-                    if (v.Length == 32 && IsHex(v)) { _visitor = v; return _visitor; }
-                }
-                string nv = Guid.NewGuid().ToString("N");
-                File.WriteAllText(f, nv);
-                _visitor = nv;
-            }
-            catch { _visitor = Guid.NewGuid().ToString("N"); }
-            return _visitor;
-        }
-
-        static bool IsHex(string s)
-        {
-            for (int i = 0; i < s.Length; i++)
-            {
-                char c = s[i];
-                bool ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
-                if (!ok) return false;
-            }
-            return true;
-        }
-
-        /// <summary>GET /recharge/products：shop_token / user_contact / postpay_permit / products</summary>
-        public Dictionary<string, object> GetRechargeCatalog()
-        {
-            return Unwrap(RequestAuth("GET", "/recharge/products", null));
-        }
-
-        /// <summary>云猫商城接口：{code:1,data:...} 包装，无 Bearer，token 在 body 里，带 Visitorid</summary>
-        object Shop(string path, object body)
-        {
-            string text = Request("POST", ShopBase + path, body, false, true, true);
-            object raw;
-            try { raw = _json.DeserializeObject(text); }
-            catch { throw new BossApiException(0, "云猫返回无法解析", "SHOP_BAD_JSON"); }
-            var root = raw as Dictionary<string, object>;
-            if (root == null) throw new BossApiException(0, "云猫未返回可确认结果", "SHOP_BAD");
-            double code = Num(root, "code", 0);
-            if (code != 1)
-            {
-                string msg = Str(root, "msg") ?? Str(root, "message");
-                throw new BossApiException(200, string.IsNullOrEmpty(msg) ? "云猫未返回可确认结果" : msg, "SHOP_FAIL");
-            }
-            object data = Get(root, "data");
-            if (data == null) throw new BossApiException(200, "云猫未返回可确认结果", "SHOP_EMPTY");
-            return data;
-        }
-
-        public List<Dictionary<string, object>> GetShopChannels(string shopToken)
-        {
-            var list = new List<Dictionary<string, object>>();
-            var arr = Shop("/shopApi/Shop/getUserChannel", new { token = shopToken }) as object[];
-            if (arr != null)
-                foreach (var o in arr)
-                {
-                    var d = o as Dictionary<string, object>;
-                    if (d != null) list.Add(d);
-                }
-            return list;
-        }
-
-        public Dictionary<string, object> GetShopPrice(string shopToken, string goodsKey, int channelId)
-        {
-            return Shop("/shopApi/Shop/getGoodsPrice", new
-            {
-                token = shopToken,
-                goods_key = goodsKey,
-                quantity = 1,
-                channel_id = channelId,
-                coupon_code = "",
-            }) as Dictionary<string, object>;
-        }
-
-        public Dictionary<string, object> CreateShopOrder(string shopToken, string goodsKey, string contact,
-                                                          string queryPassword, int channelId)
-        {
-            return Shop("/shopApi/Pay/order", new
-            {
-                token = shopToken,
-                goods_key = goodsKey,
-                quantity = 1,
-                channel_id = channelId,
-                coupon_code = "",
-                contact = contact,
-                query_password = queryPassword,
-                select_cards_ids = new object[0],
-                extend = new Dictionary<string, object>(),
-            }) as Dictionary<string, object>;
-        }
-
-        /// <summary>云猫付款状态："pending" / "paid"</summary>
-        public string GetShopPayState(string tradeNo)
-        {
-            string text = Request("POST", ShopBase + "/shopApi/Pay/query", new { trade_no = tradeNo }, false, true, true);
-            object raw;
-            try { raw = _json.DeserializeObject(text); }
-            catch { return "unknown"; }
-            var root = raw as Dictionary<string, object>;
-            if (root == null) return "unknown";
-            double code = Num(root, "code", -1);
-            string msg = Str(root, "msg");
-            if (code == 0 && msg == "not pay") return "pending";
-            if (code == 1 && msg == "success") return "paid";
-            return "unknown";
-        }
-
-        /// <summary>POST /recharge/paid：登记未付款（unpaid=true）或付款后确认</summary>
-        public Dictionary<string, object> NotifyRechargePaid(string tradeNo, string productId, int channelId,
-                                                             long totalCents, string permit, bool unpaid)
-        {
-            var body = new Dictionary<string, object>
-            {
-                { "trade_no", tradeNo },
-                { "product_id", productId },
-                { "channel_id", channelId },
-                { "total_cents", totalCents },
-                { "permit", permit },
-            };
-            if (unpaid) body["unpaid"] = true;
-            return Unwrap(RequestAuth("POST", "/recharge/paid", body));
-        }
-
-        public Dictionary<string, object> GetRechargeIntent(string id)
-        {
-            return Unwrap(RequestAuth("GET", "/recharge/intents/" + id, null));
+            return ParseObj(RequestAuth("GET", "orders?limit=" + limit + "&offset=" + offset, null));
         }
 
         // ---------------- JSON 工具 ----------------
 
-        Dictionary<string, object> Unwrap(string body)
+        Dictionary<string, object> ParseObj(string text)
         {
             object raw;
-            try { raw = _json.DeserializeObject(body); }
-            catch { return null; }
+            try { raw = _json.DeserializeObject(text); }
+            catch { return new Dictionary<string, object>(); }
             var d = raw as Dictionary<string, object>;
-            if (d == null) return null;
+            if (d == null) return new Dictionary<string, object>();
             var data = Get(d, "data") as Dictionary<string, object>;
-            if (data != null) return data;
-            var result = Get(d, "result") as Dictionary<string, object>;
-            if (result != null) return result;
-            var order = Get(d, "order") as Dictionary<string, object>;
-            if (order != null) return order;
-            return d;
+            return data ?? d;
         }
 
-        static Dictionary<string, object> Obj(object o) { return o as Dictionary<string, object>; }
-
-        static object Get(Dictionary<string, object> d, string key)
+        public static object Get(Dictionary<string, object> d, string key)
         {
             if (d == null) return null;
             object v;
             return d.TryGetValue(key, out v) ? v : null;
         }
 
-        static string Str(Dictionary<string, object> d, string key)
+        public static string Str(Dictionary<string, object> d, string key)
         {
             var v = Get(d, key);
             return v == null ? null : Convert.ToString(v);
         }
 
-        static double Num(Dictionary<string, object> d, string key, double def)
+        public static double Num(Dictionary<string, object> d, string key, double def)
         {
             var v = Get(d, key);
             if (v == null) return def;
             try { return Convert.ToDouble(v); } catch { return def; }
         }
 
+        public static bool Bool(Dictionary<string, object> d, string key)
+        {
+            var v = Get(d, key);
+            if (v == null) return false;
+            try { return Convert.ToBoolean(v); } catch { return false; }
+        }
+
+        public static Dictionary<string, object> Obj(Dictionary<string, object> d, string key)
+        {
+            return Get(d, key) as Dictionary<string, object>;
+        }
+
+        public static object[] Arr(Dictionary<string, object> d, string key)
+        {
+            return Get(d, key) as object[];
+        }
+
+        // 兼容旧调用名
         public static string StrOf(Dictionary<string, object> d, string key) { return Str(d, key); }
         public static double NumOf(Dictionary<string, object> d, string key, double def) { return Num(d, key, def); }
-        public static Dictionary<string, object> ObjOf(Dictionary<string, object> d, string key) { return Obj(Get(d, key)); }
+        public static Dictionary<string, object> ObjOf(Dictionary<string, object> d, string key) { return Obj(d, key); }
         public static object RawOf(Dictionary<string, object> d, string key) { return Get(d, key); }
     }
 }

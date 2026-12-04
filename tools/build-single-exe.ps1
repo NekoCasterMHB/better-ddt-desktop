@@ -1,8 +1,12 @@
 ﻿# 打包成单文件 exe：CEF/CefSharp/Flash/VC++ 运行库全部内嵌，首次启动释放到 %LOCALAPPDATA%
-# 用法: powershell -ExecutionPolicy Bypass -File tools\build-single-exe.ps1 [-NoFlash]
+# 用法: powershell -ExecutionPolicy Bypass -File tools\build-single-exe.ps1 [-NoFlash] [-OutName 文件名] [-OutDir 目录]
+#   -OutDir 为空时输出到 dist\release；正在运行的旧 exe 会锁住同名文件，
+#   发版脚本用 -OutDir 输出到临时目录再改名，避免锁文件。
 param(
     [string]$Root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path,
-    [switch]$NoFlash
+    [switch]$NoFlash,
+    [string]$OutName = "BetterDDTDesktop.exe",
+    [string]$OutDir = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -50,7 +54,10 @@ try {
     Write-Host "运行库已压缩: $zipMB MB"
 
     # 4) 编译单文件 exe（sources.rsp 里是相对路径，必须在本目录执行）
-    $out = Join-Path $distRelease "BetterDDTDesktop.exe"
+    #    文件名决定程序集名：固定用 BetterDDTDesktop.exe，发版时再复制成带版本号的文件。
+    if (-not $OutDir) { $OutDir = $distRelease }
+    New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+    $out = Join-Path $OutDir $OutName
     if (Test-Path $out) { Remove-Item $out -Force }
     & $csc -nologo -target:winexe -platform:x86 -out:$out "-resource:$zip,runtime.zip" "@build\sources.rsp"
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path $out)) { throw "csc 编译失败" }

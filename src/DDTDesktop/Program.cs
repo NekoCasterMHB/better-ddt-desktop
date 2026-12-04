@@ -89,6 +89,8 @@ namespace DDTDesktop
         PowerAssistPanel _powerPanel;
         RecordingPanel _rec;
         BossShopPanel _boss;
+        VoiceController _voice;
+        VoiceOverlay _voiceOverlay;
         RightTabs _rightTabs;
         Panel _right;
         // 工具"打开"状态与当前显示的工具是两回事：多个工具同开时用选项卡切换显示
@@ -307,7 +309,73 @@ namespace DDTDesktop
             _roomTimer.Tick += delegate { RoomAutoTick(); };
             _roomTimer.Enabled = false;   // 改成账号级开关：有账号打开时才启用
 
+            // 语音输入：按住快捷键录音，松开识别后粘贴进当前游戏输入框
+            _voice = new VoiceController();
+            _voice.GetActivePanel = delegate { return ActiveGamePanel; };
+            _voice.CanHandle = delegate
+            {
+                var gp = ActiveGamePanel;
+                return gp != null && gp.HasInputFocus() && Form.ActiveForm == this;
+            };
+            _voice.OnText = delegate (string text)
+            {
+                try
+                {
+                    if (IsHandleCreated && !IsDisposed)
+                        BeginInvoke((Action)delegate
+                        {
+                            HideVoiceMask();
+                            var gp = ActiveGamePanel;
+                            VoiceDiag.Log("paste dispatch len=" + (text == null ? 0 : text.Length) + " gp=" + (gp != null));
+                            if (gp != null && !string.IsNullOrEmpty(text)) gp.PasteText(text);
+                        });
+                }
+                catch { }
+            };
+            _voice.Started = delegate
+            {
+                try
+                {
+                    if (IsHandleCreated && !IsDisposed)
+                        BeginInvoke((Action)ShowVoiceMask);
+                }
+                catch { }
+            };
+            _voice.Stopped = delegate
+            {
+                try
+                {
+                    if (IsHandleCreated && !IsDisposed)
+                        BeginInvoke((Action)delegate
+                        {
+                            if (_voiceOverlay != null) _voiceOverlay.SetRecognizing();
+                        });
+                }
+                catch { }
+            };
+            _voice.Start();
+
             // 回合（自动切标签）由页面标题信号驱动：见 GamePanel 的 TitleChanged 处理。
+        }
+
+        // ---------------- 语音遮罩 ----------------
+
+        void ShowVoiceMask()
+        {
+            try
+            {
+                var gp = ActiveGamePanel;
+                if (gp == null) return;
+                if (_voiceOverlay == null || _voiceOverlay.IsDisposed) _voiceOverlay = new VoiceOverlay();
+                _voiceOverlay.ShowFor(gp.RectangleToScreen(gp.ClientRectangle),
+                    delegate { return _voice == null ? 0f : _voice.Level; });
+            }
+            catch { }
+        }
+
+        void HideVoiceMask()
+        {
+            try { if (_voiceOverlay != null) _voiceOverlay.HideOverlay(); } catch { }
         }
 
         // ---------------- 右侧工具栏（注册表） ----------------
@@ -721,6 +789,7 @@ namespace DDTDesktop
         void OpenSettings()
         {
             SettingsDialog.ShowSettings(this);   // 变更已在对话框内即时保存
+            try { if (_voice != null) _voice.Reload(); } catch { }
             var s = Settings.Current;
             // 屏距计算被关掉时，已经打开的面板一并收起（窗口宽度随之收回）
             if (!s.CalcEnabled && IsToolOpen(ToolCalc)) SetToolOpen(ToolCalc, false);
@@ -1462,8 +1531,9 @@ namespace DDTDesktop
         /// <summary>
         /// 窗口尺寸唯一入口（全局生效，工作台与游戏标签共用）：
         ///   最小窗口 = 游戏页 1000×600 逻辑视口；完整窗口 = 1600×900 逻辑视口。
-        ///   窗口物理尺寸跟随系统 DPI 放大，同时页面按同样比例 zoom，保证 CSS 视口仍是逻辑尺寸
-        ///   （游戏内坐标、托管取色/点击、录制回放都继续用 1000×600 / 1600×900）。
+        ///   窗口物理尺寸 = 逻辑尺寸 × 界面放大；CEF 的 device scale factor 取同一倍率
+        ///   （Flash 按 1 物理像素 = 1 屏幕像素渲染），页面 zoom 只补"屏幕放不下被压小"的差额，
+        ///   保证 CSS 视口仍是逻辑尺寸（游戏内坐标、托管取色/点击、录制回放都继续用它）。
         /// </summary>
         public void SetWindowMode(bool full)
         {
@@ -1473,7 +1543,7 @@ namespace DDTDesktop
             var scr = Screen.FromControl(this).WorkingArea;
 
             Size logical = full ? BackgroundSize : GameContentSize;
-            double want = Dpi.Factor;                 // 跟随系统缩放：100%→1，150%→1.5，200%→2
+            double want = Dpi.Factor;                 // 实际界面缩放：手动设置优先，默认跟随系统
             if (want < 1.0) want = 1.0;
             double zoom = want;
 
@@ -1565,8 +1635,37 @@ namespace DDTDesktop
             }
         }
 
+        /// <summary>
+        /// 重启客户端（设置改完界面缩放后点「立即重启」）。
+        /// 单文件版会释放/占用 CEF 运行库，交给 cmd 等约 2 秒再启动，避免新旧进程抢文件。
+        /// </summary>
+        public void RestartAppNow()
+        {
+            if (_restarting) return;
+            _restarting = true;
+            _exitConfirmed = true;   // 用户主动点重启：不再弹"还有账号在线"确认
+            try
+            {
+                string exe = Application.ExecutablePath;
+                var psi = new System.Diagnostics.ProcessStartInfo("cmd.exe",
+                    "/c ping 127.0.0.1 -n 3 >nul & start \"\" \"" + exe + "\"");
+                psi.CreateNoWindow = true;
+                psi.WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden;
+                System.Diagnostics.Process.Start(psi);
+                Diag.Log("restart.log", "用户点击重启，2 秒后拉起 " + exe);
+            }
+            catch (Exception ex)
+            {
+                try { Diag.Log("restart.log", "重启失败: " + ex.Message); } catch { }
+                MessageBox.Show(this, "自动重启失败，请手动关闭后重新打开客户端。" + Environment.NewLine + ex.Message,
+                    AppInfo.DisplayName);
+            }
+            try { Close(); } catch { }
+        }
+
         // 关闭确认：有账号在线（游戏标签存在）时二次询问
         bool _exitConfirmed;
+        bool _restarting;              // 设置里点「立即重启」：跳过退出确认，延迟拉起新进程
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
             try
@@ -1592,9 +1691,11 @@ namespace DDTDesktop
                 if (_reconnectTimer != null) { _reconnectTimer.Stop(); _reconnectTimer.Dispose(); }
             }
             catch { }
+            try { if (_voice != null) _voice.Stop(); } catch { }
+            try { if (_voiceOverlay != null) { _voiceOverlay.HideOverlay(); _voiceOverlay.Dispose(); } } catch { }
 
             base.OnFormClosing(e);
-            if (_tabs.Count > 0 && !_exitConfirmed)
+            if (_tabs.Count > 0 && !_exitConfirmed && !_restarting)
             {
                 if (!ConfirmDialog.Ask(this, "退出 " + AppInfo.DisplayName, "当前还有 " + _tabs.Count + " 个账号在线，退出将全部断开，确定要退出吗？"))
                 {
@@ -1757,10 +1858,36 @@ namespace DDTDesktop
             settings.CefCommandLineArgs.Add("allow-outdated-plugins", "1");
             settings.CefCommandLineArgs.Add("plugin-policy", "allow");
             settings.CefCommandLineArgs.Add("run-all-flash-in-allow-listing", "1");
-            // 游戏视口固定 1000×600 物理像素（Flash 也是这个尺寸）：必须让 Chromium 也保持
-            // 1 CSS px = 1 物理 px。否则 Windows 125%/150%/200% 缩放会让 CEF 的 device scale factor
-            // 变成 1.25/1.5/2，页面 CSS 视口缩成 800×480 / 667×400，1000×600 的 Flash 就被裁掉。
-            settings.CefCommandLineArgs["force-device-scale-factor"] = "1";
+            // 游戏视口固定 1000×600 逻辑像素（Flash 也是这个尺寸）：窗口物理尺寸 = 逻辑尺寸 × 界面放大，
+            // Chromium 的 device scale factor 取同一个值，Flash 就按 1 物理像素 = 1 屏幕像素渲染（最清晰）。
+            // 屏幕放不下被等比压小、或调试时固定 DSF 时，page zoom 补差额，CSS 视口仍是 1000×600。
+            // Dpi.InitFromWindow 在这之前已经跑过（SystemFactor/Factor 就绪），所以这里能拿到值。
+            float dsf = Dpi.Factor;
+            if (dsf < 1f) dsf = 1f;
+            if (dsf > 3f) dsf = 3f;
+            try
+            {
+                // 排障开关：DDT_CEF_DSF=0 回到旧方案；也可直接给个数字强制 DSF
+                string dbg = Environment.GetEnvironmentVariable("DDT_CEF_DSF");
+                if (!string.IsNullOrEmpty(dbg))
+                {
+                    if (dbg.Trim() == "0") dsf = 1f;
+                    else
+                    {
+                        float f;
+                        if (float.TryParse(dbg, System.Globalization.NumberStyles.Float,
+                                System.Globalization.CultureInfo.InvariantCulture, out f) && f >= 0.5f)
+                            dsf = f > 3f ? 3f : f;
+                    }
+                }
+            }
+            catch { }
+            Dpi.CefDeviceScale = dsf;
+            settings.CefCommandLineArgs["force-device-scale-factor"] =
+                dsf.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+            Diag.Log("display_dpi.log", "startup dsf=" + dsf.ToString("0.###") +
+                " uiFactor=" + Dpi.Factor.ToString("0.###") +
+                " systemFactor=" + Dpi.SystemFactor.ToString("0.###"));
             settings.CefCommandLineArgs["disable-features"] = "PreferHtmlOverPlugins,BlockSmallPlugins,PluginPlaceholder,CalculateNativeWinOcclusion";
             // 多开托管：后台/被遮挡的标签也要正常出帧，否则截图是空的
             settings.CefCommandLineArgs["disable-backgrounding-occluded-windows"] = "1";

@@ -1,6 +1,7 @@
 ﻿// 设置模态框：左侧窄分类（基础/战斗/快捷键）+ 右侧详情
 // 布局：右上角 × 关闭；无底部按钮；所有变更即时保存（自动生效）
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
@@ -12,7 +13,7 @@ namespace DDTDesktop
         const int NavW = 150;
         const int HeadH = 56;
 
-        readonly string[] _cats = { "基础设置", "战斗设置", "快捷键", "关于" };
+        readonly string[] _cats = { "基础设置", "战斗设置", "语音", "快捷键", "关于" };
         readonly FilterButton[] _navBtns;
         readonly Panel[] _pages;
         readonly IconGlyphButton _closeBtn = new IconGlyphButton { Kind = Icons.Kind.Close };
@@ -20,6 +21,9 @@ namespace DDTDesktop
         readonly Settings _s = Settings.Current;
         int _nameClicks;              // 关于页连点项目名的次数（满 10 次解锁隐藏选项）
         CheckBox _calcCheck;          // 隐藏选项：启用屏距计算工具
+
+        /// <summary>用户在「界面缩放」旁点了「立即重启」：关闭对话框后由主窗体重启进程</summary>
+        internal bool RestartRequested;
 
         SettingsDialog()
         {
@@ -86,8 +90,9 @@ namespace DDTDesktop
             }
             BuildBasicPage(_pages[0]);
             BuildBattlePage(_pages[1]);
-            BuildHotkeyPage(_pages[2]);
-            BuildAboutPage(_pages[3]);
+            BuildVoicePage(_pages[2]);
+            BuildHotkeyPage(_pages[3]);
+            BuildAboutPage(_pages[4]);
             Dpi.Layout(this, true);   // 非游戏区按系统 DPI 整体放大
 
             ShowCategory(0);
@@ -143,6 +148,56 @@ namespace DDTDesktop
             };
             page.Controls.Add(winTip);
             y += 28;
+
+            // 界面放大是启动时构建的，改完给一个「立即重启」入口
+            var restartBtn = new Button
+            {
+                Text = "立即重启",
+                Location = new Point(372, y - 4),
+                Size = new Size(96, 28),
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Theme.Card,
+                ForeColor = Theme.TextMain,
+                Visible = false,
+                Cursor = Cursors.Hand,
+            };
+            restartBtn.FlatAppearance.BorderSize = 0;
+            restartBtn.Click += delegate { RestartRequested = true; Close(); };
+
+            RowLabel(page, "游戏界面放大", y);
+            var scale = new DarkComboBox
+            {
+                Location = new Point(180, y - 4),
+                Size = new Size(180, 28),
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                Font = Theme.UiFont("Segoe UI", 10F),
+            };
+            scale.Items.Add("自动（默认）");
+            var scalePcts = new List<int> { 100, 110, 125, 150, 175, 200, 225, 250 };
+            // 兼容手工改过 settings.xml 的自定义值：不在预设里也显示出来
+            if (_s.UiScalePercent > 0 && !scalePcts.Contains(_s.UiScalePercent))
+                scalePcts.Add(_s.UiScalePercent);
+            scalePcts.Sort();
+            foreach (int p in scalePcts) scale.Items.Add(p + "%");
+            scale.SelectedIndex = _s.UiScalePercent > 0 ? scalePcts.IndexOf(_s.UiScalePercent) + 1 : 0;
+            scale.SelectedIndexChanged += delegate
+            {
+                _s.UiScalePercent = scale.SelectedIndex <= 0 ? 0 : scalePcts[scale.SelectedIndex - 1];
+                Persist();
+                restartBtn.Visible = true;
+            };
+            page.Controls.Add(scale);
+            page.Controls.Add(restartBtn);
+            var scaleTip = new Label
+            {
+                Text = "自适应屏幕，一般不用改；调大后窗口和游戏画面一起变大，也更清晰（需重启生效）。",
+                ForeColor = Theme.TextDim,
+                Font = Theme.UiFont("Segoe UI", 9F),
+                Location = new Point(28, y + 30),
+                Size = new Size(560, 20),
+            };
+            page.Controls.Add(scaleTip);
+            y += 58;
 
             Title(page, "账号列表", ref y);
 
@@ -255,6 +310,13 @@ namespace DDTDesktop
             page.Controls.Add(browse);
             y += 40;
 
+            // 底部留白：内容滚到底时最后一行不要贴着面板下沿
+            page.Controls.Add(new Label
+            {
+                AutoSize = false,
+                Location = new Point(28, y),
+                Size = new Size(1, 24),
+            });
         }
 
         void BuildBattlePage(Panel page)
@@ -282,6 +344,166 @@ namespace DDTDesktop
                 Size = new Size(540, 58),
             };
             page.Controls.Add(tip);
+        }
+
+        void BuildVoicePage(Panel page)
+        {
+            int y = 16;
+            Title(page, "语音输入", ref y);
+
+            var desc = new Label
+            {
+                Text = "按住快捷键说话，松开后离线识别，并把文字粘贴进游戏输入框（不发送）。" +
+                       "首次使用需下载约 254MB（引擎 + SenseVoice 模型，中英日韩粤，带标点），仅需一次。",
+                ForeColor = Theme.TextDim,
+                Font = Theme.UiFont("Segoe UI", 9F),
+                AutoSize = false,
+                Location = new Point(28, y),
+                Size = new Size(540, 40),
+            };
+            page.Controls.Add(desc);
+            y += 48;
+
+            HotkeyRow(page, "按住说话（游戏内）", ref y, _s.VoiceKey,
+                delegate (string k) { _s.VoiceKey = k; Persist(); });
+            y += 10;
+
+            Title(page, "识别模型", ref y);
+
+            var status = new Label
+            {
+                ForeColor = Theme.TextDim,
+                Font = Theme.UiFont("Segoe UI", 9F),
+                AutoSize = false,
+                Location = new Point(28, y),
+                Size = new Size(360, 20),
+            };
+            page.Controls.Add(status);
+
+            var btnDownload = new Button
+            {
+                Text = "下载模型",
+                Location = new Point(392, y - 4),
+                Size = new Size(96, 30),
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Theme.Card,
+                ForeColor = Theme.TextMain,
+                Font = Theme.UiFont("Segoe UI", 9F),
+                Cursor = Cursors.Hand,
+            };
+            btnDownload.FlatAppearance.BorderSize = 0;
+            page.Controls.Add(btnDownload);
+
+            var btnTest = new Button
+            {
+                Text = "测试",
+                Location = new Point(496, y - 4),
+                Size = new Size(72, 30),
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Theme.Accent,
+                ForeColor = Color.White,
+                Font = Theme.UiFont("Segoe UI", 9F, FontStyle.Bold),
+                Cursor = Cursors.Hand,
+            };
+            btnTest.FlatAppearance.BorderSize = 0;
+            page.Controls.Add(btnTest);
+            y += 40;
+
+            var note = new Label
+            {
+                Text = "识别引擎为 sherpa-onnx（x64，本地运行），模型仅保存在本机 Data\\voice，不上传任何音频。",
+                ForeColor = Theme.TextDim,
+                Font = Theme.UiFont("Segoe UI", 8.5F),
+                AutoSize = false,
+                Location = new Point(28, y),
+                Size = new Size(540, 20),
+            };
+            page.Controls.Add(note);
+            y += 30;
+
+            bool downloading = false;
+
+            Action refresh = null;
+            refresh = delegate
+            {
+                if (VoiceEngine.Ready)
+                {
+                    long mb = Math.Max(1, VoiceEngine.DownloadedBytes / (1024 * 1024));
+                    status.Text = "已安装（约 " + mb + " MB），可直接测试";
+                    status.ForeColor = Theme.Ok;
+                    btnDownload.Text = "重新下载";
+                    btnTest.Enabled = true;
+                }
+                else
+                {
+                    status.Text = "未安装，点击右侧「下载模型」";
+                    status.ForeColor = Theme.TextDim;
+                    btnDownload.Text = "下载模型";
+                    btnTest.Enabled = false;
+                }
+                btnDownload.Enabled = !downloading;
+                btnTest.BackColor = btnTest.Enabled ? Theme.Accent : Theme.Card;
+                btnTest.ForeColor = btnTest.Enabled ? Color.White : Theme.TextDim;
+            };
+
+            btnDownload.Click += delegate
+            {
+                if (downloading) return;
+                downloading = true;
+                refresh();
+                btnDownload.Text = "下载中…";
+                VoiceEngine.Download(
+                    delegate (double prog)
+                    {
+                        try
+                        {
+                            if (!IsHandleCreated) return;
+                            BeginInvoke((Action)delegate
+                            {
+                                status.Text = "下载中 " + (int)(prog * 100) + "%";
+                                status.ForeColor = Theme.TextDim;
+                            });
+                        }
+                        catch { }
+                    },
+                    delegate
+                    {
+                        try
+                        {
+                            BeginInvoke((Action)delegate
+                            {
+                                downloading = false;
+                                refresh();
+                                status.Text = "模型已安装，可以测试";
+                                status.ForeColor = Theme.Ok;
+                            });
+                        }
+                        catch { }
+                    },
+                    delegate (string err)
+                    {
+                        try
+                        {
+                            BeginInvoke((Action)delegate
+                            {
+                                downloading = false;
+                                refresh();
+                                status.Text = "下载失败：" + err;
+                                status.ForeColor = Theme.Err;
+                            });
+                        }
+                        catch { }
+                    });
+            };
+
+            btnTest.Click += delegate
+            {
+                if (!VoiceEngine.Ready) return;
+                using (var dlg = new VoiceTestDialog())
+                    dlg.ShowDialog(this);
+            };
+
+            refresh();
         }
 
         void BuildHotkeyPage(Panel page)
@@ -570,8 +792,18 @@ namespace DDTDesktop
         /// <summary>打开设置框：变更即时保存；关闭后由调用方统一应用(窗口模式/热键/静音)</summary>
         public static void ShowSettings(IWin32Window owner)
         {
+            bool restart;
             using (var dlg = new SettingsDialog())
+            {
                 dlg.ShowDialog(owner);
+                restart = dlg.RestartRequested;
+            }
+            // 对话框已经关闭、模态循环结束，再让主窗体重启（不在 Close 调用栈里直接退出）
+            var mf = owner as MainForm;
+            if (restart && mf != null)
+            {
+                try { mf.BeginInvoke((Action)mf.RestartAppNow); } catch { }
+            }
         }
 
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)

@@ -41,6 +41,7 @@ namespace DDTDesktop
         readonly InputRecorder _rec = new InputRecorder();
         readonly PlaybackEngine _player = new PlaybackEngine();
         readonly Timer _tick = new Timer();
+        readonly PlaybackCard _playCard;
 
         bool _editing;
         string _repeatText = "";
@@ -55,6 +56,11 @@ namespace DDTDesktop
             BuildEditPage();
             Controls.Add(_cardsPage);
             Controls.Add(_editPage);
+
+            _playCard = new PlaybackCard(this);
+            _playCard.Visible = false;
+            Controls.Add(_playCard);
+            _playCard.BringToFront();
 
             _rec.GetActivePanel = delegate { return GetActivePanel == null ? null : GetActivePanel(); };
             _rec.IsFullscreen = delegate { return GetFullscreen != null && GetFullscreen(); };
@@ -83,11 +89,19 @@ namespace DDTDesktop
             _player.SetFullscreen = delegate (bool full) { if (SetFullscreen != null) SetFullscreen(full); };
             _player.Progress += delegate (int i, int total)
             {
-                Ui(delegate { Status("回放 " + _repeatText + "动作 " + i + "/" + total + "  " + (_cur == null ? "" : _cur.ModeName)); });
+                Ui(delegate
+                {
+                    Status("回放 " + _repeatText + "动作 " + i + "/" + total + "  " + (_cur == null ? "" : _cur.ModeName));
+                    _playCard.UpdateProgress(i, total);
+                });
             };
             _player.Repeat += delegate (int rep, int times)
             {
-                Ui(delegate { _repeatText = times > 1 ? ("第 " + rep + "/" + times + " 遍 · ") : ""; });
+                Ui(delegate
+                {
+                    _repeatText = times > 1 ? ("第 " + rep + "/" + times + " 遍 · ") : "";
+                    _playCard.UpdateRepeat(rep, times);
+                });
             };
             _player.Finished += delegate (string reason)
             {
@@ -95,6 +109,7 @@ namespace DDTDesktop
                 {
                     _repeatText = "";
                     Status(reason);
+                    _playCard.HideCard();
                     UpdateActionButton();
                     UpdateButtons();
                 });
@@ -143,6 +158,7 @@ namespace DDTDesktop
             _cardsPage.Visible = true;
             _editPage.Visible = false;
             _cardsPage.BringToFront();
+            if (_playCard.Visible) _playCard.BringToFront();
             RefreshCards();
         }
 
@@ -155,6 +171,7 @@ namespace DDTDesktop
             _editPage.Visible = true;
             _cardsPage.Visible = false;
             _editPage.BringToFront();
+            if (_playCard.Visible) _playCard.BringToFront();
             _nameLabel.Text = s.Name;
             RefreshActions();
             UpdateActionButton();
@@ -288,6 +305,7 @@ namespace DDTDesktop
             _cur = s;
             if (!_editing) ShowEditor(s);
             _repeatText = "";
+            _playCard.Begin(s);
             Status("回放准备中…（会自动切到 " + s.ModeName + "）");
             UpdateActionButton();
             _player.Start(s, s.Times, s.IntervalMs);
@@ -336,6 +354,8 @@ namespace DDTDesktop
             _newRecBtn.SetBounds(pad, Dpi.S(34), Dpi.S(140), Dpi.S(28));
             _cardsStatus.SetBounds(pad, Dpi.S(66), Math.Max(Dpi.S(60), w - pad * 2), Dpi.S(18));
             _cardsHost.SetBounds(Dpi.S(6), Dpi.S(88), w - Dpi.S(12), Math.Max(Dpi.S(60), h - Dpi.S(96)));
+            if (_playCard != null)
+                _playCard.SetBounds(Dpi.S(6), Dpi.S(6), Math.Max(Dpi.S(120), w - Dpi.S(12)), PlaybackCard.CardH);
 
             _backBtn.SetBounds(pad, Dpi.S(8), Dpi.S(54), Dpi.S(24));
             _nameLabel.SetBounds(pad + Dpi.S(62), Dpi.S(8), Math.Max(Dpi.S(40), w - pad * 2 - Dpi.S(66)), Dpi.S(24));
@@ -631,6 +651,129 @@ namespace DDTDesktop
             try { _player.Stop(); } catch { }
             try { _tick.Stop(); _tick.Dispose(); } catch { }
             base.Dispose(disposing);
+        }
+
+        // ================= 回放进度卡片 =================
+
+        void StopPlaybackFromCard()
+        {
+            if (!_player.Running) return;
+            _player.Stop();
+            _playCard.Stopping();
+        }
+
+        /// <summary>回放中盖在面板顶部的进度卡片：脚本名 / 动作进度 / 剩余次数 / 停止按钮</summary>
+        class PlaybackCard : Control
+        {
+            public static readonly int CardH = Dpi.S(70);
+
+            readonly RecordingPanel _owner;
+            readonly Button _stop = new Button();
+            string _name = "";
+            int _i, _total, _rep = 1, _times = 1;
+            bool _stopping;
+
+            public PlaybackCard(RecordingPanel owner)
+            {
+                _owner = owner;
+                BackColor = Theme.Panel;
+                SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                         ControlStyles.UserPaint, true);
+                MakeBtn(_stop, "■ 停止", delegate { _owner.StopPlaybackFromCard(); });
+                _stop.ForeColor = Theme.Err;
+                Controls.Add(_stop);
+            }
+
+            public void Begin(RecScript s)
+            {
+                _name = s == null ? "" : s.Name;
+                _i = 0;
+                _total = s == null ? 0 : s.Actions.Count;
+                _rep = 1;
+                _times = s == null ? 1 : Math.Max(1, s.Times);
+                _stopping = false;
+                _stop.Enabled = true;
+                _stop.Text = "■ 停止";
+                Visible = true;
+                BringToFront();
+                Invalidate();
+            }
+
+            public void UpdateProgress(int i, int total)
+            {
+                _i = i;
+                if (total > 0) _total = total;
+                Invalidate();
+            }
+
+            public void UpdateRepeat(int rep, int times)
+            {
+                _rep = rep;
+                if (times > 0) _times = times;
+                Invalidate();
+            }
+
+            public void Stopping()
+            {
+                _stopping = true;
+                _stop.Enabled = false;
+                _stop.Text = "停止中…";
+                Invalidate();
+            }
+
+            public void HideCard()
+            {
+                Visible = false;
+                _stopping = false;
+            }
+
+            protected override void OnResize(EventArgs e)
+            {
+                base.OnResize(e);
+                _stop.SetBounds(Math.Max(Dpi.S(20), Width - Dpi.S(70)), Dpi.S(6), Dpi.S(62), Dpi.S(22));
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                if (Width <= 0) return;
+                var g = e.Graphics;
+                var r = new RectangleF(0.5f, 0.5f, Width - 1, Height - 1);
+                Theme.FillRounded(g, r, 6, Theme.Card);
+                Theme.DrawRounded(g, r, 6, Theme.Border, 1f);
+
+                using (var b = new SolidBrush(_stopping ? Theme.TextDim : Theme.Accent))
+                    g.FillEllipse(b, Dpi.S(10), Dpi.S(11), Dpi.S(8), Dpi.S(8));
+
+                string title = _stopping ? "正在停止…" : "回放中";
+                var tf = Theme.GetFont("Segoe UI", 9F, FontStyle.Bold);
+                using (var b = new SolidBrush(_stopping ? Theme.TextDim : Theme.Accent))
+                    g.DrawString(title, tf, b, Dpi.S(22), Dpi.S(7));
+
+                int tx = Dpi.S(22) + (int)g.MeasureString(title, tf).Width + Dpi.S(6);
+                using (var b = new SolidBrush(Theme.TextMain))
+                    g.DrawString(_name, Theme.GetFont("Segoe UI", 8.5F), b,
+                        new RectangleF(tx, Dpi.S(8), Math.Max(Dpi.S(10), Width - tx - Dpi.S(76)), Dpi.S(18)),
+                        Theme.SfEllipsis);
+
+                int bx = Dpi.S(10), by = Dpi.S(34), bw = Math.Max(Dpi.S(20), Width - Dpi.S(20)), bh = Dpi.S(6);
+                using (var b = new SolidBrush(Theme.Border))
+                    g.FillRectangle(b, bx, by, bw, bh);
+                float ratio = _total > 0 ? Math.Min(1f, _i / (float)_total) : 0f;
+                if (ratio > 0)
+                    using (var b = new SolidBrush(Theme.Accent))
+                        g.FillRectangle(b, bx, by, Math.Max(2, (int)(bw * ratio)), bh);
+
+                string info;
+                if (_stopping) info = "已请求停止，等待当前动作结束…";
+                else if (_i <= 0) info = "准备中… · 共 " + _times + " 次";
+                else
+                {
+                    int remain = Math.Max(0, _times - _rep + 1);
+                    info = "动作 " + _i + "/" + _total + " · 第 " + _rep + "/" + _times + " 遍 · 剩余 " + remain + " 次";
+                }
+                using (var b = new SolidBrush(Theme.TextDim))
+                    g.DrawString(info, Theme.GetFont("Segoe UI", 8F), b, Dpi.S(10), Dpi.S(46));
+            }
         }
 
         // ================= 卡片控件 =================

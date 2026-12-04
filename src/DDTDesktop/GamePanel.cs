@@ -366,7 +366,37 @@ namespace DDTDesktop
         [DllImport("user32.dll")]
         static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
 
-        const uint WM_KEYDOWN = 0x0100, WM_KEYUP = 0x0101;
+        const uint WM_KEYDOWN = 0x0100, WM_KEYUP = 0x0101, WM_CHAR = 0x0102;
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct KEYBDINPUT
+        {
+            public ushort wVk, wScan;
+            public uint dwFlags, time;
+            public IntPtr dwExtraInfo;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct MOUSEINPUT
+        {
+            public int dx, dy;
+            public uint mouseData, dwFlags, time;
+            public IntPtr dwExtraInfo;
+        }
+
+        [StructLayout(LayoutKind.Explicit)]
+        struct INPUT
+        {
+            [FieldOffset(0)] public uint type;
+            [FieldOffset(4)] public MOUSEINPUT mi;
+            [FieldOffset(4)] public KEYBDINPUT ki;
+        }
+
+        [DllImport("user32.dll", SetLastError = true)]
+        static extern uint SendInput(uint n, INPUT[] inputs, int size);
+        [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+        const uint GA_ROOT = 2;
 
         /// <summary>在浏览器控件下找渲染窗口（Chrome_RenderWidgetHostHWND）</summary>
         static IntPtr FindRenderWidget(IntPtr root)
@@ -489,6 +519,97 @@ namespace DDTDesktop
                 return "ok(" + (left ? "左" : "右") + ")";
             }
             catch (Exception ex) { return "EX:" + ex.Message; }
+        }
+
+        /// <summary>
+        /// 把一段文字填进游戏输入框：优先用系统级 SendInput 逐字发 Unicode（等同真实打字，
+        /// Flash 文本域能收到 WM_CHAR）；窗口不在前台时退回 PostMessage WM_CHAR。
+        /// </summary>
+        public bool PasteText(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return false;
+            try
+            {
+                var ib = _browser == null ? null : _browser.GetBrowser();
+                var host = ib == null ? null : ib.GetHost();
+                if (host != null) { try { host.SetFocus(true); } catch { } }
+            }
+            catch { }
+            try { System.Threading.Thread.Sleep(60); } catch { }   // 等焦点落到渲染窗口再发字符
+
+            IntPtr hwnd = GetRenderWidgetHandle();
+            if (hwnd == IntPtr.Zero)
+            {
+                VoiceDiag.Log("paste: 找不到渲染窗口");
+                return false;
+            }
+
+            IntPtr root = GetAncestor(hwnd, GA_ROOT);
+            bool foreground = root != IntPtr.Zero && GetForegroundWindow() == root;
+            VoiceDiag.Log("paste: len=" + text.Length + " hwnd=" + hwnd + " foreground=" + foreground);
+
+            if (foreground)
+            {
+                int sent = SendUnicodeText(text);
+                VoiceDiag.Log("paste: SendInput n=" + sent + "/" + (text.Length * 2));
+                if (sent > 0) return true;
+            }
+
+            // 不在前台或 SendInput 失败：直接给渲染窗口塞字符
+            int n = 0;
+            foreach (char ch in text)
+            {
+                if (ch == '\r' || ch == '\n') continue;
+                PostMessage(hwnd, WM_CHAR, (IntPtr)ch, (IntPtr)1);
+                n++;
+            }
+            VoiceDiag.Log("paste: post WM_CHAR n=" + n);
+            return n > 0;
+        }
+
+        static int SendUnicodeText(string text)
+        {
+            int sent = 0;
+            try
+            {
+                foreach (char ch in text)
+                {
+                    if (ch == '\r' || ch == '\n') continue;
+                    var down = new INPUT
+                    {
+                        type = 1,   // INPUT_KEYBOARD
+                        ki = new KEYBDINPUT { wVk = 0, wScan = ch, dwFlags = 0x0004, time = 0, dwExtraInfo = IntPtr.Zero },   // KEYEVENTF_UNICODE
+                    };
+                    var up = new INPUT
+                    {
+                        type = 1,
+                        ki = new KEYBDINPUT { wVk = 0, wScan = ch, dwFlags = 0x0004 | 0x0002, time = 0, dwExtraInfo = IntPtr.Zero }, // 抬起
+                    };
+                    var arr = new[] { down, up };
+                    sent += (int)SendInput(2, arr, Marshal.SizeOf(typeof(INPUT)));
+                    System.Threading.Thread.Sleep(6);
+                }
+            }
+            catch { }
+            return sent;
+        }
+
+        /// <summary>兜底：向渲染窗口 PostMessage Ctrl+V（旧的粘贴方式）</summary>
+        void PostPasteKeys()
+        {
+            try
+            {
+                IntPtr hwnd = GetRenderWidgetHandle();
+                if (hwnd == IntPtr.Zero) return;
+                int scCtrl = (int)(MapVirtualKey(0x11, 0) & 0xFF);
+                int scV = (int)(MapVirtualKey(0x56, 0) & 0xFF);
+                PostMessage(hwnd, WM_KEYDOWN, (IntPtr)0x11, (IntPtr)((scCtrl << 16) | 1));
+                PostMessage(hwnd, WM_KEYDOWN, (IntPtr)0x56, (IntPtr)((scV << 16) | 1));
+                System.Threading.Thread.Sleep(40);
+                PostMessage(hwnd, WM_KEYUP, (IntPtr)0x56, (IntPtr)unchecked((int)(0xC0000000u | ((uint)scV << 16) | 1)));
+                PostMessage(hwnd, WM_KEYUP, (IntPtr)0x11, (IntPtr)unchecked((int)(0xC0000000u | ((uint)scCtrl << 16) | 1)));
+            }
+            catch { }
         }
 
         /// <summary>
@@ -809,6 +930,14 @@ namespace DDTDesktop
                 if (sid == _session) ReportDisconnect(kind, detail);
             });
             _browser.JsDialogHandler = new AutoConfirmJsDialogHandler();
+            // CEF 的 SetZoomLevel 是"当前页面临时缩放"，跨域导航后会被重置回 100%：
+            // 登录页 ddts.wan.com → 游戏页 ddt.7road.net 正好是跨域，zoom 一丢，
+            // 窗口已经是 1000×600×缩放 的物理尺寸，游戏就缩在左上角不再跟着窗口放大。
+            // 地址变化（导航提交）和主框架加载结束都补一次，保证游戏页始终按窗口缩放。
+            _browser.AddressChanged += delegate
+            {
+                if (sid == _session) ApplyZoom();
+            };
             // 浏览器一初始化就补挂一次（FrameLoadEnd 之前也可能已有内部窗口）
             _browser.IsBrowserInitializedChanged += delegate
             {
@@ -816,9 +945,8 @@ namespace DDTDesktop
                 if (!_browser.IsBrowserInitialized) return;
                 try { NoDeactivate.Hook(Handle); } catch { }
                 ApplyZoom();
-                // 高 DPI 诊断：游戏视口必须 1 CSS px = 1 物理 px（Program 里已强制
-                // --force-device-scale-factor=1）。若这里读到 >1，说明缩放没被压住，
-                // 1000×600 的 Flash 会被裁切；把数值写到 Data/display_dpi.log 方便排查。
+                // 缩放诊断：DSF 方案下 devicePixelRatio = DSF × 页面 zoom，正常应等于界面缩放；
+                // 若明显不相等，1000×600 的 Flash 会被裁切/留白，写进 Data/display_dpi.log 方便排查。
                 try
                 {
                     _browser.EvaluateScriptAsync("window.devicePixelRatio").ContinueWith(delegate (System.Threading.Tasks.Task<CefSharp.JavascriptResponse> t)
@@ -828,10 +956,11 @@ namespace DDTDesktop
                             var r = t.Result;
                             if (r == null || !r.Success) return;
                             double dpr = Convert.ToDouble(r.Result);
-                            Directory.CreateDirectory(Paths.DataDir);
-                            File.AppendAllText(Path.Combine(Paths.DataDir, "display_dpi.log"),
-                                DateTime.Now.ToString("HH:mm:ss") + " tag=" + _tag +
-                                " devicePixelRatio=" + dpr.ToString("0.###") + Environment.NewLine);
+                            double want = Dpi.CefDeviceScale * _pageZoom;
+                            // Chromium 的 DPR 可能含 page zoom，也可能只反映 DSF，两者都算正常
+                            if (Math.Abs(dpr - want) > 0.02 && Math.Abs(dpr - Dpi.CefDeviceScale) > 0.02)
+                                Diag.Log("display_dpi.log", "tag=" + _tag + " dpr mismatch: got=" +
+                                    dpr.ToString("0.###") + " want=" + want.ToString("0.###"));
                         }
                         catch { }
                     });
@@ -890,6 +1019,8 @@ namespace DDTDesktop
             _browser.FrameLoadEnd += delegate (object fs, FrameLoadEndEventArgs e)
             {
                 if (sid != _session) return;
+                // 主框架加载完再补一次 zoom：AddressChanged 之后导航提交仍可能把它冲掉
+                try { if (e.Frame != null && e.Frame.IsMain) ApplyZoom(); } catch { }
                 try
                 {
                     // 变速：告诉引擎"这个标签开始加载游戏页了"，之后新出的插件进程归它
@@ -909,6 +1040,7 @@ namespace DDTDesktop
                         _gameLoaded = true;             // 游戏页真正起来了：看门狗从这里开始武装
                         _disconnectReported = false;
                         _atLoginPage = false;
+                        LogScaleDiag();                // 记录 zoom/视口/DPR，排查"画面没跟着窗口放大"
                     }
                 }
                 catch { }
@@ -1167,17 +1299,36 @@ namespace DDTDesktop
             catch { return null; }
         }
 
-        double _pageZoom = 1.0;
+        // 先按"界面缩放 / 渲染倍率"给一个合理默认值：浏览器初始化早于 SetWindowMode 时，
+        // 也不会出现"DSF=2 但 zoom=1"这种把页面放大两倍的瞬间。
+        double _pageZoom = Dpi.Factor / Math.Max(0.1f, Dpi.CefDeviceScale);
 
         /// <summary>
-        /// 页面缩放：1.0 = 100%。跟随系统 DPI 时窗口物理尺寸放大，同时页面按同样比例 zoom，
+        /// 界面放大：scale = 物理像素 / 逻辑像素（1.0 = 100%）。窗口物理尺寸 = 逻辑尺寸 × scale，
         /// CSS 视口仍保持 1000×600 / 1600×900，游戏坐标不变。
+        /// CEF 启动时按同一个倍率（Dpi.CefDeviceScale）渲染，所以页面 zoom 通常为 1；
+        /// 只有屏幕放不下、窗口被等比压小时 zoom &lt; 1（此时渲染分辨率仍按设置值，相当于超采样）。
         /// </summary>
         public void SetZoom(double scale)
         {
             if (scale <= 0) scale = 1.0;
-            _pageZoom = scale;
+            double dsf = Dpi.CefDeviceScale;
+            if (dsf < 0.1) dsf = 1.0;
+            _pageZoom = scale / dsf;
             ApplyZoom();
+        }
+
+        /// <summary>当前页面的 CSS zoom（不含 device scale）</summary>
+        double CssZoom()
+        {
+            try
+            {
+                var ib = _browser == null ? null : _browser.GetBrowser();
+                var host = ib == null ? null : ib.GetHost();
+                if (host == null) return _pageZoom;
+                return Math.Pow(1.2, host.GetZoomLevel());
+            }
+            catch { return _pageZoom; }
         }
 
         void ApplyZoom()
@@ -1187,7 +1338,48 @@ namespace DDTDesktop
                 var ib = _browser == null ? null : _browser.GetBrowser();
                 var host = ib == null ? null : ib.GetHost();
                 if (host == null) return;
-                host.SetZoomLevel(Math.Log(_pageZoom) / Math.Log(1.2)); // Chromium 每级缩放 1.2 倍
+                double level = Math.Log(_pageZoom) / Math.Log(1.2); // Chromium 每级缩放 1.2 倍
+                host.SetZoomLevel(level);
+                // 不在这里回读 GetZoomLevel 判断是否被截断：SetZoomLevel 是异步生效，
+                // 立刻读到的是旧值（曾误报 "want=0.8 got=1"）。实际值在 LogScaleDiag 里核对。
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// 缩放诊断：游戏页加载完记录内容缩放 / DSF / CSS zoom / 渲染窗口尺寸 / 页面视口 / DPR。
+        /// 正常应该是 "scale=界面放大 dsf=界面放大 cssZoom=1 browser=逻辑尺寸×放大 inner=逻辑尺寸"；
+        /// 若 scale≈1 而 browser 已经放大，说明 zoom 被导航重置了（画面缩在左上角就是这么来的）。
+        /// </summary>
+        void LogScaleDiag()
+        {
+            try
+            {
+                var b = _browser;
+                if (b == null || !b.IsBrowserInitialized) return;
+                int bw = b.Width, bh = b.Height;
+                // CEF 的 host 调用必须在 UI 线程：先取好再进 ContinueWith
+                string scale = GetPageScale().ToString("0.###");
+                string cssZoom = CssZoom().ToString("0.###");
+                string dsf = Dpi.CefDeviceScale.ToString("0.###");
+                // 页面加载后核对实际生效的 zoom（SetZoomLevel 异步生效，这里读到的才准）
+                if (_pageZoom > 0.01 && Math.Abs(CssZoom() - _pageZoom) / _pageZoom > 0.02)
+                    Diag.Log("display_dpi.log", "tag=" + _tag + " zoom clamped: want=" +
+                        _pageZoom.ToString("0.###") + " got=" + cssZoom);
+                b.EvaluateScriptAsync("window.innerWidth+'x'+window.innerHeight+' dpr='+window.devicePixelRatio")
+                 .ContinueWith(delegate (System.Threading.Tasks.Task<CefSharp.JavascriptResponse> t)
+                 {
+                     try
+                     {
+                         var r = t.Result;
+                         Diag.Log("display_dpi.log", "tag=" + _tag + " scale=" + scale
+                             + " dsf=" + dsf
+                             + " cssZoom=" + cssZoom
+                             + " browser=" + bw + "x" + bh
+                             + " inner=" + (r != null && r.Success ? Convert.ToString(r.Result) : "n/a"));
+                     }
+                     catch { }
+                 });
             }
             catch { }
         }
@@ -1243,17 +1435,21 @@ namespace DDTDesktop
             return true;
         }
 
-        /// <summary>页面缩放比例（CDP 的坐标是 CSS 像素，需要 clientPx / scale）</summary>
+        /// <summary>内容缩放（物理像素 / CSS 像素）：CDP 的坐标是 CSS 像素，需要 clientPx / scale</summary>
         public double GetPageScale()
         {
             try
             {
+                float dsf = Dpi.CefDeviceScale;
+                if (dsf < 0.1f) dsf = 1f;
                 var ib = _browser == null ? null : _browser.GetBrowser();
                 var host = ib == null ? null : ib.GetHost();
-                if (host == null) return 1.0;
-                return Math.Pow(1.2, host.GetZoomLevel());
+                if (host == null) return dsf;   // 浏览器还没起来：按 zoom=1 估
+                // CSS→物理 = device scale × 页面 zoom。所有"逻辑 1000×600 坐标 ↔ 物理像素"
+                // 的换算（点击、取色、截图归一化、录制回放）都走这里。
+                return Math.Pow(1.2, host.GetZoomLevel()) * dsf;
             }
-            catch { return 1.0; }
+            catch { return Dpi.CefDeviceScale < 0.1f ? 1.0 : Dpi.CefDeviceScale; }
         }
 
         /// <summary>键盘焦点是否在游戏页上（录制键盘事件时过滤用）</summary>

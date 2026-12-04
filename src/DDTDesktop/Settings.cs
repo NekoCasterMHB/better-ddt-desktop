@@ -14,6 +14,7 @@ namespace DDTDesktop
         public bool DefaultMute;          // 新游戏标签默认静音
         public bool MuteNewTabs;
         public string ShotKey = "F4";      // 截图快捷键
+        public string VoiceKey = "F7";      // 语音输入：按住说话的快捷键（默认 F7，字母键会在游戏聊天框里打出字）
         public string ShotPath = "";       // 截图保存目录（空 = 安装目录\Screenshots）          // 工作台的「关闭声音」开关：开启后新开标签一律静音
         public bool ConfirmReload = true; // 刷新游戏前确认
         public bool F11Enabled = true;    // F11 切窗口尺寸
@@ -24,6 +25,11 @@ namespace DDTDesktop
         public bool SwitchImeOnTurnSwitch = true;
         /// <summary>多开时每个标签独立渲染进程（Chromium --process-per-tab）：更流畅但内存占用更高，需重启生效</summary>
         public bool TabIsolation = true;   // 默认开启：每个标签独立渲染进程（多开更流畅）
+        /// <summary>
+        /// 界面放大百分比：0=跟随系统 DPI；100/110/125/150/175/200…（重启生效）。
+        /// 同时决定窗口物理尺寸和 CEF 渲染分辨率（1 物理像素 = 1 屏幕像素）。
+        /// </summary>
+        public int UiScalePercent;
         /// <summary>房间内自动准备/开始（旧全局开关，保留兼容）</summary>
         public bool RoomAuto;
         /// <summary>启动时自动打开「多开助手」面板</summary>
@@ -76,6 +82,8 @@ namespace DDTDesktop
                     s.DefaultMute = Attr(el, "DefaultMute", s.DefaultMute);
                     s.MuteNewTabs = Attr(el, "MuteNewTabs", s.MuteNewTabs);
                     s.ShotKey = Str(el, "ShotKey", s.ShotKey);
+                    s.VoiceKey = Str(el, "VoiceKey", s.VoiceKey);
+                    if (string.Equals(s.VoiceKey, "V", StringComparison.OrdinalIgnoreCase)) s.VoiceKey = "F7";   // 旧默认 V 会往聊天框打字，迁移掉
                     s.ShotPath = Str(el, "ShotPath", s.ShotPath);
                     s.ConfirmReload = Attr(el, "ConfirmReload", s.ConfirmReload);
                     s.F11Enabled = Attr(el, "F11Enabled", s.F11Enabled);
@@ -83,6 +91,7 @@ namespace DDTDesktop
                     s.MuteOnMinimize = Attr(el, "MuteOnMinimize", s.MuteOnMinimize);
                     s.SwitchImeOnTurnSwitch = Attr(el, "SwitchImeOnTurnSwitch", s.SwitchImeOnTurnSwitch);
                     s.TabIsolation = Attr(el, "TabIsolation", s.TabIsolation);
+                    s.UiScalePercent = Int(el, "UiScalePercent", s.UiScalePercent);
                     s.RoomAuto = Attr(el, "RoomAuto", s.RoomAuto);
                     s.AssistAutoOpen = Attr(el, "AssistAutoOpen", s.AssistAutoOpen);
                     s.CacheSizeMb = Int(el, "CacheSizeMb", s.CacheSizeMb);
@@ -115,6 +124,7 @@ namespace DDTDesktop
                     new XAttribute("DefaultMute", DefaultMute),
                     new XAttribute("MuteNewTabs", MuteNewTabs),
                     new XAttribute("ShotKey", ShotKey ?? "F4"),
+                    new XAttribute("VoiceKey", VoiceKey ?? "F7"),
                     new XAttribute("ShotPath", ShotPath ?? ""),
                     new XAttribute("ConfirmReload", ConfirmReload),
                     new XAttribute("F11Enabled", F11Enabled),
@@ -122,6 +132,7 @@ namespace DDTDesktop
                     new XAttribute("MuteOnMinimize", MuteOnMinimize),
                     new XAttribute("SwitchImeOnTurnSwitch", SwitchImeOnTurnSwitch),
                     new XAttribute("TabIsolation", TabIsolation),
+                    new XAttribute("UiScalePercent", UiScalePercent),
                     new XAttribute("RoomAuto", RoomAuto),
                     new XAttribute("AssistAutoOpen", AssistAutoOpen),
                     new XAttribute("CacheSizeMb", CacheSizeMb),

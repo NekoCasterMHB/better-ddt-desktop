@@ -28,9 +28,8 @@ namespace DDTDesktop
 
         public static Font GetFont(string family, float size, FontStyle style = FontStyle.Regular)
         {
-            // PerMonitorV2 下字体按显示器 DPI 原生放大；只有调试强制缩放时才手动乘系数。
-            float px = size;
-            if (Dpi.DebugScale > 1f) px = size * Dpi.DebugScale;
+            // PerMonitorV2 下字体按显示器 DPI 原生放大；手动缩放时再用 FontScale 补差值。
+            float px = size * Dpi.FontScale;
             string key = family + "|" + px.ToString("0.###") + "|" + (int)style;
             Font f;
             if (!_fonts.TryGetValue(key, out f))
@@ -47,8 +46,7 @@ namespace DDTDesktop
         /// </summary>
         public static Font UiFont(string family, float size, FontStyle style = FontStyle.Regular)
         {
-            float px = size;
-            if (Dpi.DebugScale > 1f) px = size * Dpi.DebugScale;
+            float px = size * Dpi.FontScale;
             return new Font(family, px, style);
         }
 
