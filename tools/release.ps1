@@ -22,6 +22,7 @@ param(
     [switch]$IncludeWorker,
     [switch]$SkipDesktop,
     [switch]$SkipHashCheck,
+    [switch]$Resume,
     [int]$WaitMinutes = 20
 )
 
@@ -74,13 +75,13 @@ try {
     }
     if ($Notes -notmatch '\S') { $Notes = "常规更新与修复" }
     $short = ($Notes -split "`r?`n")[0].Trim()
-    if ($short.Length -gt 60) { $short = $short.Substring(0, 60) }
+    if ($short.Length -gt 100) { $short = $short.Substring(0, 100) + "…" }
 
     $branch = (& git rev-parse --abbrev-ref HEAD).Trim()
     if (-not $DryRun -and $branch -ne "main") { Fail "当前分支是 $branch，请在 main 上发版" }
     $tagExists = @(& git tag -l "v$ver").Count -gt 0
     $remoteTag = @(& git ls-remote --tags origin "refs/tags/v$ver").Count -gt 0
-    if (-not $DryRun -and ($tagExists -or $remoteTag)) { Fail "tag v$ver 已存在（本地=$tagExists 远端=$remoteTag）" }
+    if (-not $DryRun -and -not $Resume -and ($tagExists -or $remoteTag)) { Fail "tag v$ver 已存在（本地=$tagExists 远端=$remoteTag）；要接着上次失败的步骤跑，加 -Resume" }
 
     # ---------- 2) 构建 ----------
     Step "编译客户端"
@@ -139,24 +140,37 @@ try {
     & git add -A -- $paths
     if ($LASTEXITCODE -ne 0) { Fail "git add 失败" }
     $staged = @(& git diff --cached --name-only).Count -gt 0
-    if (-not $staged) { Fail "没有可提交的改动（版本号和构建脚本都没变？）" }
+    if (-not $staged -and -not $Resume) { Fail "没有可提交的改动（版本号和构建脚本都没变？）" }
     $left = @(& git status --porcelain | Where-Object { $_ -notmatch 'tools/tmp' })
     if ($left.Count -gt 0) {
         Write-Host "    以下改动不纳入本次提交：" -ForegroundColor Yellow
         $left | ForEach-Object { Write-Host "      $_" -ForegroundColor Yellow }
     }
 
-    & git commit -m "v$ver：$short"
-    if ($LASTEXITCODE -ne 0) { Fail "git commit 失败" }
+    if ($staged) {
+        # 提交说明写文件再 -F：Windows PowerShell 把中文参数传给原生 exe 时可能变成 ANSI/乱码
+        $msgFile = Join-Path $env:TEMP "ddt-commit-msg-$ver.txt"
+        [IO.File]::WriteAllText($msgFile, "v$ver：$short", (New-Object System.Text.UTF8Encoding($false)))
+        & git commit -F $msgFile
+        if ($LASTEXITCODE -ne 0) { Fail "git commit 失败" }
+    }
+    else { Info "没有新改动，跳过提交" }
     & git push origin HEAD:main
     if ($LASTEXITCODE -ne 0) { Fail "git push main 失败" }
     Info "main 已推送"
 
-    & git tag -a "v$ver" -m "v$ver：$short"
-    if ($LASTEXITCODE -ne 0) { Fail "git tag 失败（本地 tag 已存在？）" }
-    & git push origin "refs/tags/v$ver"
-    if ($LASTEXITCODE -ne 0) { Fail "git push tag 失败" }
-    Info "tag v$ver 已推送（CI 会同时构建便携包 + 单文件 exe）"
+    if ($tagExists -or $remoteTag) {
+        Info "tag v$ver 已存在，跳过创建"   # -Resume 断点续跑
+    }
+    else {
+        $tagMsgFile = Join-Path $env:TEMP "ddt-tag-msg-$ver.txt"
+        [IO.File]::WriteAllText($tagMsgFile, "v$ver：$short", (New-Object System.Text.UTF8Encoding($false)))
+        & git tag -a "v$ver" -F $tagMsgFile
+        if ($LASTEXITCODE -ne 0) { Fail "git tag 失败" }
+        & git push origin "refs/tags/v$ver"
+        if ($LASTEXITCODE -ne 0) { Fail "git push tag 失败" }
+        Info "tag v$ver 已推送（CI 会同时构建便携包 + 单文件 exe）"
+    }
 
     # ---------- 4) GitHub Release（用本地构建产物，避免等 CI） ----------
     Step "创建 GitHub Release"
@@ -178,8 +192,18 @@ $Notes
     $notesFile = Join-Path $env:TEMP "ddt-release-notes-$ver.md"
     [IO.File]::WriteAllText($notesFile, $body, (New-Object System.Text.UTF8Encoding($false)))
 
-    & gh release view "v$ver" --json tagName 2>&1 | Out-Null
-    if ($LASTEXITCODE -eq 0) {
+    # 注意：$ErrorActionPreference=Stop 时，原生命令往 stderr 写一行（如 gh 的 "release not found"）
+    # 会变成终止性错误。这里临时把 stderr 丢掉并降级错误处理，只看退出码。
+    $releaseExists = $false
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        & gh release view "v$ver" --json tagName 2>$null | Out-Null
+        $releaseExists = ($LASTEXITCODE -eq 0)
+    }
+    catch { $releaseExists = $false }
+    finally { $ErrorActionPreference = $prevEap }
+    if ($releaseExists) {
         Info "Release 已存在（CI 抢先创建？），改为上传/覆盖附件"
         & gh release upload "v$ver" $zip $exe --clobber
     }
