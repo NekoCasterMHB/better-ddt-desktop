@@ -292,6 +292,7 @@ namespace DDTDesktop
         readonly FlowLayoutPanel _cardsFlow = new FlowLayoutPanel();
         readonly Label _status = new Label();
         readonly Label _hint = new Label();
+        readonly AndroidPromoTag _androidTag = new AndroidPromoTag();
         readonly AddCard _addCard = new AddCard();
         readonly DarkTextBox _search = new DarkTextBox();
         readonly DarkField _searchFrame;
@@ -387,6 +388,14 @@ namespace DDTDesktop
 
             _addCard.AddClicked += delegate { ShowAddDialog(); };
 
+            // 安卓版入口：账号列表左下角，点击弹海报
+            _androidTag.Click += delegate
+            {
+                using (var dlg = new AndroidPromoDialog())
+                    dlg.ShowDialog(this);
+            };
+            Controls.Add(_androidTag);
+
             LoadAccounts();
             LayoutAll();
         }
@@ -410,11 +419,17 @@ namespace DDTDesktop
             _muteNew.Location = new Point(Math.Max(Dpi.S(24), w - _muteNew.Width - Dpi.S(24)), Dpi.S(16));
             int searchW = Math.Min(Dpi.S(250), Math.Max(Dpi.S(130), w / 3));
             _searchFrame.SetBounds(Math.Max(Dpi.S(24), w - Dpi.S(24) - searchW), Dpi.S(54), searchW, Dpi.S(32));
-            _chanFlow.SetBounds(Dpi.S(24), Dpi.S(52), Math.Max(Dpi.S(160), w - Dpi.S(48) - searchW - Dpi.S(16)), Dpi.S(40));
-            _cardsFlow.SetBounds(Dpi.S(24), Dpi.S(100), Math.Max(Dpi.S(200), w - Dpi.S(48)), Math.Max(Dpi.S(120), h - Dpi.S(100) - footH));
+            _chanFlow.SetBounds(Dpi.S(24), Dpi.S(52), Math.Max(Dpi.S(160), w - Dpi.S(48) - searchW - Dpi.S(16)), Dpi.S(38));
 
-            _hint.Location = new Point(Dpi.S(24), h - footH + Dpi.S(6));
-            int statusX = _hint.Right + Dpi.S(24);
+            // 「双击卡片登录」提示放在渠道标签行与账号卡片之间
+            _hint.Location = new Point(Dpi.S(24), Dpi.S(94));
+            int cardsTop = Dpi.S(118);
+            _cardsFlow.SetBounds(Dpi.S(24), cardsTop, Math.Max(Dpi.S(200), w - Dpi.S(48)),
+                Math.Max(Dpi.S(120), h - cardsTop - footH));
+
+            // 左下角：安卓版入口；状态文字排在它右边
+            _androidTag.Location = new Point(Dpi.S(24), h - footH + Dpi.S(2));
+            int statusX = _androidTag.Right + Dpi.S(20);
             _status.SetBounds(statusX, h - footH + Dpi.S(4), Math.Max(Dpi.S(120), w - statusX - Dpi.S(24)), Dpi.S(24));
         }
 

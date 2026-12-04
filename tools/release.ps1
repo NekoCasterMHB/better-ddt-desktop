@@ -254,10 +254,15 @@ $Notes
         Step "复制到桌面"
         $desktop = [Environment]::GetFolderPath("Desktop")
         $target = Join-Path $desktop "BetterDDTDesktop.exe"
+        # 桌面上的旧 exe 可能正在运行：先复制成临时文件，再用 Move-Item（重命名）覆盖。
+        # Windows 允许重命名正在运行的 exe，直接 Copy-Item 覆盖会报占用。
+        $tmpCopy = Join-Path $desktop ("_ddt_new_" + $ver + ".exe")
+        Copy-Item -LiteralPath $exe -Destination $tmpCopy -Force
         try {
-            Copy-Item -LiteralPath $exe -Destination $target -Force
+            Move-Item -LiteralPath $tmpCopy -Destination $target -Force
         }
         catch {
+            Remove-Item -LiteralPath $tmpCopy -Force -ErrorAction SilentlyContinue
             $target = Join-Path $desktop "BetterDDTDesktop-v$ver.exe"
             Write-Warning "桌面同名 exe 正被占用，改为 $target"
             Copy-Item -LiteralPath $exe -Destination $target -Force

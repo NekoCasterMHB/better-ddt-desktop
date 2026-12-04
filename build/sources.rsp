@@ -1,5 +1,6 @@
 ﻿-resource:"dist\build\speedhook32.dll",speedhook32.dll
 -resource:"assets\boss_referral.txt",boss_referral.txt
+-resource:"assets\android_promo.png",android_promo.png
 -win32icon:"src\DDTDesktop\app.ico"
 -win32manifest:"src\DDTDesktop\app.manifest"
 -r:"libs\managed\CefSharp.dll"
@@ -18,6 +19,7 @@
 "src\DDTDesktop\Icons.cs"
 "src\DDTDesktop\UpdateDialog.cs"
 "src\DDTDesktop\LoginPanel.cs"
+"src\DDTDesktop\AndroidPromoDialog.cs"
 "src\DDTDesktop\GamePanel.cs"
 "src\DDTDesktop\KeepActiveBrowser.cs"
 "src\DDTDesktop\NoDeactivate.cs"
