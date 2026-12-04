@@ -221,7 +221,9 @@ $Notes
     $q = [Uri]::EscapeDataString($flatNotes)
     $resp = & curl.exe -sS -X PUT "$UpdateHost/upload?v=$ver&notes=$q" -H "X-Upload-Token: $token" --data-binary "@$exe"
     if ($LASTEXITCODE -ne 0) { Fail "上传失败（curl 退出码 $LASTEXITCODE）" }
-    if ($resp -notmatch '"ok"\s*:\s*true') { Fail "上传被拒绝：$resp" }
+    # $resp 是逐行数组：直接 -notmatch 会返回"不匹配的行"（非空即真），必须先拼成字符串
+    $respText = ($resp -join "`n")
+    if ($respText -notmatch '"ok"\s*:\s*true') { Fail "上传被拒绝：$respText" }
     Info "Worker 已更新（$ver）"
 
     # ---------- 6) 校验 ----------
