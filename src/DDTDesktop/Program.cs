@@ -634,7 +634,8 @@ namespace DDTDesktop
                 // 之前去掉冷却后，误判/点击没生效时会每秒连点，容易把状态切来切去还影响输入。
                 if (t.RoomLastState == st && (now - t.RoomLastClick).TotalSeconds < 10) continue;
 
-                if (gp.ClickAt(click))
+                string clickHow;
+                if (gp.ClickAt(click, out clickHow))
                 {
                     t.RoomLastState = st;
                     t.RoomLastClick = now;
@@ -642,7 +643,7 @@ namespace DDTDesktop
                     {
                         File.AppendAllText(DataFile("room_auto.log"),
                             now.ToString("HH:mm:ss.fff") + " " + t.User + " " + (st == RoomAuto.State.Start ? "开始" : "准备") +
-                            " @" + click.X + "," + click.Y + Environment.NewLine);
+                            " @" + click.X + "," + click.Y + " [" + clickHow + "]" + Environment.NewLine);
                     }
                     catch { }
                 }

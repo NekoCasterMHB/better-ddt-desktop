@@ -654,10 +654,22 @@ namespace DDTDesktop
         /// <summary>在页面里点一下（画面坐标 = 截图坐标，未缩放的 canvas 游戏成立）</summary>
         IntPtr _lastRenderHwnd;   // 最近一次取样用的渲染窗口，点击必须复用同一个
 
-        public bool ClickAt(Point p)
+        public bool ClickAt(Point p) { string how; return ClickAt(p, out how); }
+
+        /// <summary>
+        /// 房间托管点击。返回实际通道（cdp / post），写进 room_auto.log 方便排查。
+        /// 优先走 DevTools：PostMessage 的 WM_LBUTTONDOWN 会让 Chromium 把**键盘焦点**设到
+        /// 那个渲染窗口。后台账号自动准备时点的是后台标签，焦点被抢走就表现为
+        /// "焦点不在游戏"；后台标签也没做过 IME 切英文，后续按字母会触发中文输入法。
+        /// CDP 注入只进入页面，不改变系统/控件焦点。
+        /// </summary>
+        public bool ClickAt(Point p, out string how)
         {
+            how = "";
+            if (ClickByCdp(p)) { how = "cdp"; return true; }
             try
             {
+                // 兜底：DevTools 不可用（页面未就绪）时退回 PostMessage
                 // 房间取色用的是逻辑 1000/1600 坐标；PostMessage 需要物理客户区坐标
                 double z = GetPageScale();
                 if (z > 0.01 && Math.Abs(z - 1.0) > 0.001)
@@ -671,7 +683,31 @@ namespace DDTDesktop
                 PostMessage(hwnd, WM_LBUTTONDOWN, (IntPtr)1, lp);
                 System.Threading.Thread.Sleep(40);
                 PostMessage(hwnd, WM_LBUTTONUP, IntPtr.Zero, lp);
+                how = "post";
                 return true;
+            }
+            catch { return false; }
+        }
+
+        /// <summary>CDP 鼠标点击（CSS 坐标；逻辑视口 1000×600 与 CSS 一致）</summary>
+        bool ClickByCdp(Point css)
+        {
+            try
+            {
+                var input = InputClient;
+                if (input == null) return false;
+                lock (_inputLock)
+                {
+                    var mv = input.DispatchMouseEventAsync("mouseMoved", css.X, css.Y,
+                        null, null, null, 0, 0, 0, null);
+                    if (!mv.Wait(900)) return false;
+                    var dn = input.DispatchMouseEventAsync("mousePressed", css.X, css.Y,
+                        null, null, CefSharp.DevTools.Input.MouseButton.Left, 1, 1, 0, null);
+                    if (!dn.Wait(900)) return false;
+                    var up = input.DispatchMouseEventAsync("mouseReleased", css.X, css.Y,
+                        null, null, CefSharp.DevTools.Input.MouseButton.Left, 0, 1, 0, null);
+                    return up.Wait(900);
+                }
             }
             catch { return false; }
         }
