@@ -293,17 +293,22 @@ $Notes
         Step "复制到桌面"
         $desktop = [Environment]::GetFolderPath("Desktop")
         $target = Join-Path $desktop "BetterDDTDesktop.exe"
-        # 桌面上的旧 exe 可能正在运行：先复制成临时文件，再用 Move-Item（重命名）覆盖。
-        # Windows 允许重命名正在运行的 exe，直接 Copy-Item 覆盖会报占用。
+        # 桌面上的旧 exe 可能正在运行：先复制成临时文件，再用 MoveFileEx(MOVEFILE_REPLACE_EXISTING)
+        # 重命名覆盖（Windows 允许重命名运行中的 exe；PowerShell 的 Move-Item -Force 会报占用）。
         $tmpCopy = Join-Path $desktop ("_ddt_new_" + $ver + ".exe")
         Copy-Item -LiteralPath $exe -Destination $tmpCopy -Force
+        $moved = $false
         try {
-            Move-Item -LiteralPath $tmpCopy -Destination $target -Force
+            if (-not ("DDTRelease.MoveFile" -as [type])) {
+                Add-Type -Namespace DDTRelease -Name MoveFile -MemberDefinition '[DllImport("kernel32.dll", SetLastError=true, CharSet=CharSet.Unicode)] public static extern bool MoveFileEx(string lpExistingFileName, string lpNewFileName, uint dwFlags);'
+            }
+            $moved = [DDTRelease.MoveFile]::MoveFileEx($tmpCopy, $target, 1)   # 1 = MOVEFILE_REPLACE_EXISTING
         }
-        catch {
+        catch { $moved = $false }
+        if (-not $moved) {
             Remove-Item -LiteralPath $tmpCopy -Force -ErrorAction SilentlyContinue
             $target = Join-Path $desktop "BetterDDTDesktop-v$ver.exe"
-            Write-Warning "桌面同名 exe 正被占用，改为 $target"
+            Write-Warning "桌面同名 exe 无法覆盖，改为 $target"
             Copy-Item -LiteralPath $exe -Destination $target -Force
         }
         $targetHash = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash
