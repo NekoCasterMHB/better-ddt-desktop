@@ -16,11 +16,32 @@ namespace DDTDesktop
     {
         public int Status;
         public string Code;
+        /// <summary>错误响应体（用于读取 current_price 等附加字段）</summary>
+        public Dictionary<string, object> Body;
+
         public BossApiException(int status, string message, string code)
+            : this(status, message, code, null)
+        {
+        }
+
+        public BossApiException(int status, string message, string code, Dictionary<string, object> body)
             : base(message)
         {
             Status = status;
             Code = code;
+            Body = body;
+        }
+
+        /// <summary>代售价变响应里的最新单价；没有时为 0</summary>
+        public long CurrentPrice
+        {
+            get
+            {
+                var body = Body;
+                if (body == null) return 0;
+                var data = BossClient.Get(body, "data") as Dictionary<string, object>;
+                return (long)BossClient.Num(data ?? body, "current_price", 0);
+            }
         }
     }
 
@@ -135,6 +156,25 @@ namespace DDTDesktop
             try { if (File.Exists(TokenPath)) File.Delete(TokenPath); } catch { }
         }
 
+        /// <summary>远端吊销指定 Token（不读写本地状态，避免和重新登录竞争）</summary>
+        public void RevokeToken(string token)
+        {
+            if (string.IsNullOrEmpty(token)) return;
+            try
+            {
+                RequestRaw("POST", BaseUrl + "/" + Zone + "/api/open/v1/auth/logout", null, true, true, token);
+            }
+            catch { }
+        }
+
+        /// <summary>主动吊销本机 Token（失败也清本地，保证能切账号）</summary>
+        public void LogoutRemote()
+        {
+            string token = Token;
+            Logout();
+            RevokeToken(token);
+        }
+
         public bool LoggedIn { get { return !string.IsNullOrEmpty(Token); } }
 
         // ---------------- HTTP ----------------
@@ -152,7 +192,7 @@ namespace DDTDesktop
             return ParseObj(RequestRaw("GET", url, null, false, false));
         }
 
-        string RequestRaw(string method, string url, object body, bool auth, bool appHeader)
+        string RequestRaw(string method, string url, object body, bool auth, bool appHeader, string authToken = null)
         {
             var req = (HttpWebRequest)WebRequest.Create(url);
             req.Method = method;
@@ -162,7 +202,8 @@ namespace DDTDesktop
             req.Accept = "application/json";
             req.UserAgent = "BetterDDTDesktop/" + AppInfo.Version;
             if (appHeader) req.Headers["X-Launcher-App"] = LauncherApp;
-            if (auth && !string.IsNullOrEmpty(Token)) req.Headers["Authorization"] = "Bearer " + Token;
+            string bearer = authToken ?? Token;
+            if (auth && !string.IsNullOrEmpty(bearer)) req.Headers["Authorization"] = "Bearer " + bearer;
 
             string payload = body == null ? null : _json.Serialize(body);
             if (payload != null)
@@ -194,18 +235,21 @@ namespace DDTDesktop
                 }
                 int status = resp == null ? 0 : (int)resp.StatusCode;
                 string msg = "", code = null;
+                Dictionary<string, object> dict = null;
                 try
                 {
-                    var d = _json.DeserializeObject(text) as Dictionary<string, object>;
-                    if (d != null)
+                    dict = _json.DeserializeObject(text) as Dictionary<string, object>;
+                    if (dict != null)
                     {
-                        msg = Str(d, "message") ?? Str(d, "error");
-                        code = Str(d, "error_code");
+                        var data = Get(dict, "data") as Dictionary<string, object>;
+                        var src = data ?? dict;
+                        msg = Str(src, "message") ?? Str(src, "error");
+                        code = Str(src, "error_code");
                     }
                 }
                 catch { }
                 if (string.IsNullOrEmpty(msg)) msg = status == 0 ? ex.Message : "HTTP " + status;
-                throw new BossApiException(status, msg, code);
+                throw new BossApiException(status, msg, code, dict);
             }
         }
 
@@ -245,13 +289,29 @@ namespace DDTDesktop
 
         public Dictionary<string, object> CreateOrder(int channel, int roomNo, string password, string requestId)
         {
-            return ParseObj(RequestAuth("POST", "orders", new
+            return CreateOrder(channel, roomNo, password, requestId, null, 0);
+        }
+
+        /// <summary>
+        /// 下单。fulfillmentMode 为 "consignment" 时必须带 expectedPrice（玩家确认的代售单价）；
+        /// 平台单传 null / "platform"。
+        /// </summary>
+        public Dictionary<string, object> CreateOrder(int channel, int roomNo, string password, string requestId,
+                                                      string fulfillmentMode, long expectedPrice)
+        {
+            var body = new Dictionary<string, object>
             {
-                channel = channel,
-                room_no = roomNo,
-                room_password = password ?? "",
-                request_id = requestId,
-            }));
+                { "channel", channel },
+                { "room_no", roomNo },
+                { "room_password", password ?? "" },
+                { "request_id", requestId },
+            };
+            if (fulfillmentMode == "consignment")
+            {
+                body["fulfillment_mode"] = "consignment";
+                body["expected_price"] = expectedPrice;
+            }
+            return ParseObj(RequestAuth("POST", "orders", body));
         }
 
         public Dictionary<string, object> GetOrder(long orderId)

@@ -43,23 +43,37 @@ namespace DDTDesktop
         }
     }
 
+    /// <summary>下单前的账户/库存快照：决定走平台单还是代售单，以及按钮提示</summary>
+    public class BossOrderOptions
+    {
+        public bool ConsignmentMode;      // true = 平台暂停接单、走代售履约
+        public long ConsignmentPrice;     // 代售实时最低价（ConsignmentMode 时 > 0）
+        public double AvailablePoints;    // points.available
+        public double PaidAvailable;      // points.paid_available（代售只能用这部分）
+        public double BasePrice;          // pricing.base_price
+        public double EstimatedPrice;     // pricing.estimated_price
+    }
+
     /// <summary>下单对话框：频道 1~3 / 房间号 / 可选密码 → 回调给面板真正下单</summary>
     public class BossOrderDialog : Form
     {
         readonly SelectBox _channel = new SelectBox();
         readonly TextBox _room = new TextBox(), _pass = new TextBox();
         readonly CheckBox _hasPass = new CheckBox();
-        readonly Label _hint = new Label(), _passCap = new Label(), _tip = new Label();
+        readonly Label _hint = new Label(), _passCap = new Label(), _tip = new Label(), _mode = new Label();
         readonly Button _okBtn = new Button();
-        readonly Action<int, int, string> _submit;
+        readonly Action<int, int, string, bool> _submit;
+        readonly BossOrderOptions _opt;
 
-        public BossOrderDialog(BossClient api, string zoneLabel, Action<int, int, string> submit)
+        public BossOrderDialog(BossClient api, string zoneLabel, BossOrderOptions opt,
+                               Action<int, int, string, bool> submit)
         {
             _submit = submit;
+            _opt = opt ?? new BossOrderOptions();
             Text = "下单";
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.CenterParent;
-            ClientSize = new Size(440, 330);
+            ClientSize = new Size(440, 350);
             BackColor = Theme.Panel;
             ShowInTaskbar = false;
             KeyPreview = true;
@@ -89,20 +103,31 @@ namespace DDTDesktop
             _hint.SetBounds(24, 52, 390, 20);
             Controls.Add(_hint);
 
-            AddLabel(this, "频道（1~3）", 24, 86);
-            _channel.SetBounds(126, 82, 80, 28);
+            _mode.ForeColor = _opt.ConsignmentMode ? Color.FromArgb(230, 170, 80) : Theme.TextDim;
+            _mode.Font = new Font("Segoe UI", 8.5F, _opt.ConsignmentMode ? FontStyle.Bold : FontStyle.Regular);
+            _mode.SetBounds(24, 74, 390, 38);
+            if (_opt.ConsignmentMode)
+                _mode.Text = "代售履约：当前每单 " + _opt.ConsignmentPrice + " 积分\n" +
+                             "仅限充值/寄售付费积分，当前付费积分 " + _opt.PaidAvailable.ToString("0");
+            else
+                _mode.Text = "平台第一方：预估实扣 " + _opt.EstimatedPrice.ToString("0") +
+                             " 分（按 " + _opt.BasePrice.ToString("0") + " 分预占）";
+            Controls.Add(_mode);
+
+            AddLabel(this, "频道（1~3）", 24, 118);
+            _channel.SetBounds(126, 114, 80, 28);
             _channel.Items = new[] { "1", "2", "3" };
             _channel.SetSelected(0);
             Controls.Add(_channel);
 
-            AddLabel(this, "房间号", 232, 86);
-            StyleBox(_room, this, 292, 82, 108);
+            AddLabel(this, "房间号", 232, 118);
+            StyleBox(_room, this, 292, 114, 108);
 
             _hasPass.Text = "房间有密码";
             _hasPass.ForeColor = Theme.TextMain;
             _hasPass.Font = new Font("Segoe UI", 9F);
             _hasPass.AutoSize = true;
-            _hasPass.Location = new Point(24, 126);
+            _hasPass.Location = new Point(24, 156);
             _hasPass.CheckedChanged += delegate { UpdatePassVisibility(); };
             Controls.Add(_hasPass);
 
@@ -110,13 +135,13 @@ namespace DDTDesktop
             _passCap.ForeColor = Theme.TextDim;
             _passCap.Font = new Font("Segoe UI", 9F);
             _passCap.AutoSize = true;
-            _passCap.Location = new Point(24, 154);
+            _passCap.Location = new Point(24, 184);
             Controls.Add(_passCap);
-            StyleBox(_pass, this, 24, 174, 376);
+            StyleBox(_pass, this, 24, 204, 376);
             _pass.UseSystemPasswordChar = true;
 
-            MakeBtn(_okBtn, "提交订单", delegate { Submit(); });
-            _okBtn.SetBounds(24, 216, 180, 44);
+            MakeBtn(_okBtn, _opt.ConsignmentMode ? "确认付费积分下单" : "提交订单", delegate { Submit(); });
+            _okBtn.SetBounds(24, 246, 200, 44);
             _okBtn.BackColor = Theme.Accent;
             _okBtn.ForeColor = Color.White;
             _okBtn.FlatAppearance.MouseOverBackColor = Theme.AccentHover;
@@ -128,7 +153,7 @@ namespace DDTDesktop
             _tip.ForeColor = Theme.TextDim;
             _tip.Font = new Font("Segoe UI", 8.5F);
             _tip.AutoSize = true;
-            _tip.Location = new Point(24, 272);
+            _tip.Location = new Point(24, 300);
             Controls.Add(_tip);
 
             LoadPrefs();
@@ -140,7 +165,8 @@ namespace DDTDesktop
             bool has = _hasPass.Checked;
             _passCap.Visible = has;
             _pass.Visible = has;
-            _okBtn.Top = has ? 216 : 158;
+            _okBtn.Top = has ? 246 : 188;
+            _okBtn.Left = Math.Max(24, (ClientSize.Width - _okBtn.Width) / 2);   // 始终水平居中
             _tip.Top = _okBtn.Top + 54;
         }
 
@@ -179,13 +205,31 @@ namespace DDTDesktop
                 return;
             }
             string pass = _hasPass.Checked ? (_pass.Text ?? "") : "";
+
+            string modeText;
+            if (_opt.ConsignmentMode)
+            {
+                if (_opt.PaidAvailable < _opt.ConsignmentPrice)
+                {
+                    MessageBox.Show(this,
+                        "代售单只能使用充值/寄售付费积分。\n当前付费积分 " + _opt.PaidAvailable.ToString("0") +
+                        "，代售最低 " + _opt.ConsignmentPrice + " 分。\n请先去充值或从其他区转入积分。",
+                        "付费积分不足");
+                    return;
+                }
+                modeText = "代售履约（" + _opt.ConsignmentPrice + " 分，仅付费积分）";
+            }
+            else
+                modeText = "平台第一方（预估实扣 " + _opt.EstimatedPrice.ToString("0") + " 分）";
+
             if (!ConfirmDialog.Ask(this, "提交订单",
                 "频道 " + channel + " · 房间 " + room + (pass.Length > 0 ? "（有密码）" : "") +
+                "\n履约方式：" + modeText +
                 "\n提交后会按当前单价预占积分，确定吗？"))
                 return;
 
             SavePrefs();
-            if (_submit != null) _submit(channel, room, pass);
+            if (_submit != null) _submit(channel, room, pass, _opt.ConsignmentMode);
             Close();
         }
 
@@ -200,7 +244,8 @@ namespace DDTDesktop
             base.OnPaint(e);
             var g = e.Graphics;
             using (var b = new SolidBrush(Theme.TextMain))
-                g.DrawString("下单", new Font("Segoe UI", 11.5F, FontStyle.Bold), b, 22, 14);
+                g.DrawString(_opt.ConsignmentMode ? "付费积分下单" : "下单",
+                    new Font("Segoe UI", 11.5F, FontStyle.Bold), b, 22, 14);
             using (var b = new SolidBrush(Theme.Accent))
                 g.FillRectangle(b, 0, 0, 4, Height);
             using (var pen = new Pen(Theme.Border, 1))
@@ -255,6 +300,123 @@ namespace DDTDesktop
             tb.BackColor = Theme.Card;
             tb.ForeColor = Theme.TextMain;
             parent.Controls.Add(tb);
+        }
+    }
+
+    /// <summary>
+    /// 积分不足 / 代售仅付费积分时的闭环引导：两个明确出口（官网充值、官网 0 手续费跨区转积分），
+    /// 登录器内不做任何支付或转账表单。
+    /// </summary>
+    public class BossTopUpDialog : Form
+    {
+        public static void Ask(IWin32Window owner, string title, string message,
+                               string rechargeUrl, string transferUrl)
+        {
+            using (var dlg = new BossTopUpDialog(title, message, rechargeUrl, transferUrl))
+                dlg.ShowDialog(owner);
+        }
+
+        BossTopUpDialog(string title, string message, string rechargeUrl, string transferUrl)
+        {
+            Text = title;
+            FormBorderStyle = FormBorderStyle.None;
+            StartPosition = FormStartPosition.CenterParent;
+            ClientSize = new Size(430, 230);
+            BackColor = Theme.Panel;
+            ShowInTaskbar = false;
+            KeyPreview = true;
+            DoubleBuffered = true;
+            AutoScaleMode = AutoScaleMode.None;
+
+            var msg = new Label
+            {
+                Text = message,
+                ForeColor = Theme.TextMain,
+                Font = new Font("Segoe UI", 9.5F),
+                AutoSize = false,
+                Location = new Point(24, 58),
+                Size = new Size(382, 92),
+            };
+            Controls.Add(msg);
+
+            MakeBtn(this, "去充值", 24, 162, 120, 38, Theme.Accent, Color.White,
+                delegate { Open(rechargeUrl); Close(); });
+            MakeBtn(this, "跨区转积分", 154, 162, 140, 38, Theme.Card, Theme.TextMain,
+                delegate { Open(transferUrl); Close(); });
+
+            var closeBtn = new Button
+            {
+                Text = "关闭",
+                Size = new Size(80, 38),
+                Location = new Point(310, 162),
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Theme.Card,
+                ForeColor = Theme.TextMain,
+                Font = new Font("Segoe UI", 9.5F),
+                Cursor = Cursors.Hand,
+            };
+            closeBtn.FlatAppearance.BorderSize = 0;
+            closeBtn.Click += delegate { Close(); };
+            Controls.Add(closeBtn);
+            CancelButton = closeBtn;
+        }
+
+        static void Open(string url)
+        {
+            if (string.IsNullOrEmpty(url)) return;
+            try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }); }
+            catch { }
+        }
+
+        static void MakeBtn(Control parent, string text, int x, int y, int w, int h,
+                            Color back, Color fore, EventHandler click)
+        {
+            var b = new Button
+            {
+                Text = text,
+                Location = new Point(x, y),
+                Size = new Size(w, h),
+                FlatStyle = FlatStyle.Flat,
+                BackColor = back,
+                ForeColor = fore,
+                Font = new Font("Segoe UI", 9.5F, FontStyle.Bold),
+                Cursor = Cursors.Hand,
+            };
+            b.FlatAppearance.BorderSize = 0;
+            b.Click += click;
+            parent.Controls.Add(b);
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData == Keys.Escape) { Close(); return true; }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            var g = e.Graphics;
+            using (var b = new SolidBrush(Theme.TextMain))
+                g.DrawString(Text, new Font("Segoe UI", 11.5F, FontStyle.Bold), b, 22, 14);
+            using (var b = new SolidBrush(Theme.Accent))
+                g.FillRectangle(b, 0, 0, 4, Height);
+            using (var pen = new Pen(Theme.Border, 1))
+            {
+                g.DrawLine(pen, 0, 44, Width, 44);
+                g.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+            }
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == 0x84)
+            {
+                base.WndProc(ref m);
+                if ((int)m.Result == 1) m.Result = (IntPtr)2;
+                return;
+            }
+            base.WndProc(ref m);
         }
     }
 
@@ -386,14 +548,42 @@ namespace DDTDesktop
             if (time.Length >= 16) time = time.Substring(5, 11).Replace("T", " ");
             string dungeon = DungeonOf(o);
             double settled = BossClient.Num(o, "settled_points", 0);
-            string channel = BossClient.Str(o, "entry_channel") ?? "";
-            return string.Format("{0}   {1}区-{2}   {3}{4}{5}",
+            string failure = BossClient.Str(o, "failure_message") ?? "";
+            return string.Format("{0}   {1}区-{2}   {3}{4}{5}   {6} · {7}",
                 time,
                 BossClient.Num(o, "channel", 0).ToString("0"),
                 BossClient.Num(o, "room_no", 0).ToString("0"),
                 StatusText(BossClient.Str(o, "status")),
-                settled > 0 ? "   -" + settled.ToString("0") + "分" : "",
-                string.IsNullOrEmpty(dungeon) ? "" : "   " + dungeon);
+                settled > 0 ? "  -" + settled.ToString("0") + "分" : "",
+                string.IsNullOrEmpty(dungeon) ? "" : "  " + dungeon,
+                SourceText(o),
+                EntryText(BossClient.Str(o, "entry_channel")) +
+                (failure.Length > 0 ? "（" + failure + "）" : ""));
+        }
+
+        /// <summary>履约来源：platform 平台 / consignment 代售（带单价）</summary>
+        static string SourceText(Dictionary<string, object> o)
+        {
+            string src = BossClient.Str(o, "fulfillment_source") ?? "platform";
+            if (src == "consignment")
+            {
+                double price = BossClient.Num(o, "consignment_price", 0);
+                return price > 0 ? "代售 " + price.ToString("0") + "分" : "代售";
+            }
+            return "平台";
+        }
+
+        /// <summary>下单来源渠道</summary>
+        static string EntryText(string ch)
+        {
+            switch (ch)
+            {
+                case "launcher": return "登录器";
+                case "web": return "网页";
+                case "qq_bot": return "QQ群";
+                case "game_chat": return "游戏内";
+                default: return string.IsNullOrEmpty(ch) ? "未知" : ch;
+            }
         }
 
         static string DungeonOf(Dictionary<string, object> o)

@@ -35,6 +35,7 @@ namespace DDTDesktop
         readonly Button _btnSwitch = new Button();
 
         readonly Label _lblBalCap = new Label(), _lblBalanceBig = new Label(), _lblPrice = new Label();
+        readonly Label _lblPaid = new Label(), _lblAvail = new Label(), _lblConsHint = new Label();
         readonly Label _gaugeCap = new Label(), _gaugeText = new Label();
         readonly SupplyGauge _gauge = new SupplyGauge();
         readonly Button _btnOrder = new Button(), _btnHistory = new Button(),
@@ -52,6 +53,11 @@ namespace DDTDesktop
         string _rechargeUrl = "", _transferUrl = "";
         int _cooldownLeft;
         string _zoneState = "";
+
+        // /me 的库存与代售状态
+        string _availText = "";
+        bool _availCanOrder = true, _consCanOrder, _consignmentMode, _priceBusy, _consHintOn;
+        double _readySlots, _paidAvailable, _giftRemaining, _consLowest = -1, _estimatedPrice;
 
         public BossShopPanel()
         {
@@ -72,7 +78,9 @@ namespace DDTDesktop
             _clock.Tick += delegate
             {
                 UpdateWindowCaption();
-                if (Visible && _api.LoggedIn) RefreshAvailability();
+                if (!Visible || !_api.LoggedIn) return;
+                RefreshAvailability();
+                RefreshMe();   // 库存/代售行情每分钟刷新一次，避免展示过期的可下单状态
             };
             _clock.Start();
 
@@ -84,7 +92,12 @@ namespace DDTDesktop
         protected override void OnVisibleChanged(EventArgs e)
         {
             base.OnVisibleChanged(e);
-            if (!Visible) return;
+            if (!Visible)
+            {
+                // 面板关闭时停止轮询，避免后台空转；再次打开会重新拉取在途订单
+                _poll.Stop();
+                return;
+            }
             if (_api.LoggedIn) LoadAccount();
         }
 
@@ -281,6 +294,12 @@ namespace DDTDesktop
             _btnRecharge.FlatAppearance.MouseOverBackColor = Color.FromArgb(216, 84, 84);
             _accountCard.Controls.Add(_btnRecharge);
 
+            // 付费积分 / 赠金：代售单只能用付费积分，下单前让玩家一眼看清
+            _lblPaid.ForeColor = Theme.TextDim;
+            _lblPaid.Font = new Font("Segoe UI", 8.5F);
+            _lblPaid.AutoSize = false;
+            _accountCard.Controls.Add(_lblPaid);
+
             _lblConc.ForeColor = Theme.TextDim;
             _lblConc.Font = new Font("Segoe UI", 8F);
             _order.Controls.Add(_lblConc);
@@ -299,6 +318,17 @@ namespace DDTDesktop
             _gaugeText.Font = new Font("Segoe UI", 8F);
             _order.Controls.Add(_gaugeText);
             UpdateWindowCaption();
+
+            // 平台第一方实时状态（availability）——售罄时这里会变红
+            _lblAvail.ForeColor = Theme.TextDim;
+            _lblAvail.Font = new Font("Segoe UI", 8F);
+            _order.Controls.Add(_lblAvail);
+
+            // 平台售罄、第三方代售可下单时的提示（仅在代售模式下显示）
+            _lblConsHint.ForeColor = Theme.AccentHover;
+            _lblConsHint.Font = new Font("Segoe UI", 8F);
+            _lblConsHint.Visible = false;
+            _order.Controls.Add(_lblConsHint);
 
             MakeBtn(_btnOrder, "下单", delegate { OpenOrderDialog(); });
             _btnOrder.BackColor = Theme.Accent;
@@ -359,28 +389,35 @@ namespace DDTDesktop
             _btnAction.SetBounds(Dpi.S(14), Dpi.S(178), w - Dpi.S(28), Dpi.S(40));
             _btnAuthBack.SetBounds(Dpi.S(14), Dpi.S(226), Dpi.S(80), Dpi.S(24));
 
-            // 账号卡
-            _accountCard.SetBounds(Dpi.S(14), Dpi.S(2), w - Dpi.S(28), Dpi.S(80));
+            // 账号卡（账号 / 可用积分 / 付费+赠金）
+            _accountCard.SetBounds(Dpi.S(14), Dpi.S(2), w - Dpi.S(28), Dpi.S(88));
             _lblAccount.SetBounds(Dpi.S(10), Dpi.S(6), Math.Max(Dpi.S(60), _accountCard.Width - Dpi.S(92)), Dpi.S(18));
             _btnSwitch.SetBounds(_accountCard.Width - Dpi.S(82), Dpi.S(4), Dpi.S(72), Dpi.S(22));
-            _lblBalCap.SetBounds(Dpi.S(10), Dpi.S(34), Dpi.S(80), Dpi.S(14));
-            _lblBalanceBig.SetBounds(Dpi.S(10), Dpi.S(48), Math.Max(Dpi.S(50), _accountCard.Width - Dpi.S(96)), Dpi.S(28));
-            _btnRecharge.SetBounds(_accountCard.Width - Dpi.S(78), Dpi.S(44), Dpi.S(64), Dpi.S(26));
+            _lblBalCap.SetBounds(Dpi.S(10), Dpi.S(28), Dpi.S(80), Dpi.S(14));
+            _lblBalanceBig.SetBounds(Dpi.S(10), Dpi.S(40), Math.Max(Dpi.S(50), _accountCard.Width - Dpi.S(96)), Dpi.S(28));
+            _btnRecharge.SetBounds(_accountCard.Width - Dpi.S(78), Dpi.S(34), Dpi.S(64), Dpi.S(26));
+            _lblPaid.SetBounds(Dpi.S(10), Dpi.S(70), Math.Max(Dpi.S(80), _accountCard.Width - Dpi.S(20)), Dpi.S(16));
 
-            _lblConc.SetBounds(Dpi.S(14), Dpi.S(90), Dpi.S(150), Dpi.S(16));
-            _lblPrice.SetBounds(Math.Max(Dpi.S(14), w - Dpi.S(116)), Dpi.S(90), Dpi.S(102), Dpi.S(16));
+            _lblConc.SetBounds(Dpi.S(14), Dpi.S(104), Dpi.S(150), Dpi.S(16));
+            _lblPrice.SetBounds(Math.Max(Dpi.S(14), w - Dpi.S(116)), Dpi.S(104), Dpi.S(102), Dpi.S(16));
 
-            _gaugeCap.SetBounds(Dpi.S(14), Dpi.S(108), Math.Max(Dpi.S(120), w - Dpi.S(28)), Dpi.S(16));
-            _gauge.SetBounds(Dpi.S(14), Dpi.S(126), Math.Max(Dpi.S(60), w - Dpi.S(28)), Dpi.S(10));
-            _gaugeText.SetBounds(Dpi.S(14), Dpi.S(140), Math.Max(Dpi.S(60), w - Dpi.S(28)), Dpi.S(16));
+            _gaugeCap.SetBounds(Dpi.S(14), Dpi.S(122), Math.Max(Dpi.S(120), w - Dpi.S(28)), Dpi.S(16));
+            _gauge.SetBounds(Dpi.S(14), Dpi.S(140), Math.Max(Dpi.S(60), w - Dpi.S(28)), Dpi.S(10));
+            _gaugeText.SetBounds(Dpi.S(14), Dpi.S(154), Math.Max(Dpi.S(60), w - Dpi.S(28)), Dpi.S(16));
+            _lblAvail.SetBounds(Dpi.S(14), Dpi.S(170), Math.Max(Dpi.S(60), w - Dpi.S(28)), Dpi.S(16));
+            _lblConsHint.SetBounds(Dpi.S(14), Dpi.S(186), Math.Max(Dpi.S(60), w - Dpi.S(28)), Dpi.S(16));
 
-            _btnOrder.SetBounds(Dpi.S(14), Dpi.S(164), w - Dpi.S(28), Dpi.S(40));
+            int y = Dpi.S(190);
+            if (_consignmentMode) y += Dpi.S(18);
+            _btnOrder.SetBounds(Dpi.S(14), y, w - Dpi.S(28), Dpi.S(40));
+            y += Dpi.S(48);
             int bw = Math.Max(Dpi.S(60), (w - Dpi.S(28) - Dpi.S(8)) / 2);
-            _btnHistory.SetBounds(Dpi.S(14), Dpi.S(212), bw, Dpi.S(30));
-            _btnTransfer.SetBounds(Dpi.S(20) + bw, Dpi.S(212), bw, Dpi.S(30));
+            _btnHistory.SetBounds(Dpi.S(14), y, bw, Dpi.S(30));
+            _btnTransfer.SetBounds(Dpi.S(20) + bw, y, bw, Dpi.S(30));
+            y += Dpi.S(36);
 
-            _ordersTitle.SetBounds(Dpi.S(14), Dpi.S(248), w - Dpi.S(28), Dpi.S(16));
-            int listTop = Dpi.S(266);
+            _ordersTitle.SetBounds(Dpi.S(14), y, w - Dpi.S(28), Dpi.S(16));
+            int listTop = y + Dpi.S(18);
             int footerH = Dpi.S(76);
             _footer.SetBounds(Dpi.S(14), Math.Max(Dpi.S(60), h - footerH - Dpi.S(6)),
                               Math.Max(Dpi.S(80), w - Dpi.S(28)), footerH);
@@ -467,8 +504,10 @@ namespace DDTDesktop
         {
             if (_activeOrders.Count > 0 && !ConfirmDialog.Ask(this, "切换账号", "当前还有进行中的订单，确定切换账号吗？")) return;
             _poll.Stop();
-            RunBg(delegate { try { if (_api.LoggedIn) _api.Logout(); } catch { } });
+            // 先在本机清 Token，再把旧 Token 交给后台吊销（失败不影响切账号）
+            string oldToken = _api.Token;
             _api.Logout();
+            RunBg(delegate { _api.RevokeToken(oldToken); });
             _activeOrders.Clear();
             RebuildOrderCards();
             ShowPage(false);
@@ -529,25 +568,53 @@ namespace DDTDesktop
             }, delegate (Exception ex) { Ui(delegate { HandleAuthError(ex); }); });
         }
 
+        /// <summary>只刷新账户（余额/单价/在途），不动订单列表与轮询</summary>
+        void RefreshMe()
+        {
+            if (!_api.LoggedIn) return;
+            string zone = _api.Zone;
+            RunBg(delegate
+            {
+                var me = _api.Me();
+                Ui(delegate { if (zone == _api.Zone) RenderMe(me); });
+            }, delegate (Exception ex) { Ui(delegate { HandleAuthError(ex); }); });
+        }
+
         void RenderMe(Dictionary<string, object> me)
         {
             var pts = BossClient.Obj(me, "points");
             var pricing = BossClient.Obj(me, "pricing");
             var conc = BossClient.Obj(me, "concurrency");
             var links = BossClient.Obj(me, "links");
+            var avail = BossClient.Obj(me, "availability");
+            var cons = BossClient.Obj(me, "consignment");
 
-            double available = pts == null ? 0 : BossClient.Num(pts, "available", 0);
-            double basePrice = pricing == null ? 0 : BossClient.Num(pricing, "base_price", 0);
-            double estimated = pricing == null ? 0 : BossClient.Num(pricing, "estimated_price", basePrice);
-            _available = available;
-            _basePrice = basePrice;
+            _available = pts == null ? 0 : BossClient.Num(pts, "available", 0);
+            _paidAvailable = pts == null ? 0 : BossClient.Num(pts, "paid_available", _available);
+            _giftRemaining = pts == null ? 0 : BossClient.Num(pts, "gift_remaining", 0);
+            _basePrice = pricing == null ? 0 : BossClient.Num(pricing, "base_price", 0);
+            _estimatedPrice = pricing == null ? _basePrice : BossClient.Num(pricing, "estimated_price", _basePrice);
+
+            // 第一方库存与代售行情
+            _availCanOrder = avail == null || BossClient.Bool(avail, "can_order");
+            _availText = avail == null ? "" : (BossClient.Str(avail, "status_text") ?? "");
+            _readySlots = avail == null ? 0 : BossClient.Num(avail, "ready_slots", 0);
+            _consCanOrder = cons != null && BossClient.Bool(cons, "can_order");
+            _consLowest = cons == null ? -1 : BossClient.Num(cons, "lowest_price", -1);
+            _consignmentMode = !_availCanOrder && _consCanOrder && _consLowest > 0;
+
             UpdateOrderEnabled();
 
+            // 平台售罄走代售时，大数字显示真正可用于代售的付费积分
+            _lblBalCap.Text = _consignmentMode ? "付费积分" : "可用积分";
             _lblAccount.Text = "账号 " + (BossClient.Str(me, "qq_id") ?? _api.QQ ?? "—");
-            _lblBalanceBig.Text = available.ToString("0");
+            _lblBalanceBig.Text = (_consignmentMode ? _paidAvailable : _available).ToString("0");
+            _lblPaid.Text = _consignmentMode
+                ? "赠金 " + _giftRemaining.ToString("0") + "（不可用于第三方）"
+                : "付费积分 " + _paidAvailable.ToString("0") + " · 赠金 " + _giftRemaining.ToString("0");
 
-            string price = "单价 " + estimated.ToString("0");
-            if (estimated < basePrice) price += "\n原价 " + basePrice.ToString("0");
+            string price = "单价 " + _estimatedPrice.ToString("0");
+            if (_estimatedPrice < _basePrice) price += "\n原价 " + _basePrice.ToString("0");
             if (pricing != null && BossClient.Bool(pricing, "is_mogold")) price += "（摸金）";
             _lblPrice.Text = price;
 
@@ -556,8 +623,10 @@ namespace DDTDesktop
                                 " / " + BossClient.Num(conc, "max_launcher_orders", 0).ToString("0");
             else _lblConc.Text = "";
 
-            if (basePrice > 0 && available < basePrice)
-                Status("积分不足：需要 " + basePrice.ToString("0") + "，当前 " + available.ToString("0") + "（可点充值）", true);
+            if (!_consignmentMode && _basePrice > 0 && _available < _basePrice)
+                Status("积分不足：需要 " + _basePrice.ToString("0") + "，当前 " + _available.ToString("0") + "（可点充值）", true);
+            else if (_msg.Text != null && _msg.Text.StartsWith("积分不足"))
+                Status("", false);   // 余额够了就清掉旧的余额不足提示
 
             _rechargeUrl = links == null ? "" : BossClient.Str(links, "recharge_url") ?? "";
             _transferUrl = links == null ? "" : BossClient.Str(links, "transfer_url") ?? "";
@@ -567,16 +636,49 @@ namespace DDTDesktop
             bool activated = BossClient.Bool(me, "zone_activated");
             _zoneState = activated ? "" : "（该区未开通，首次下单自动开通）";
             _lblConc.Text += _zoneState;
+
+            RenderSupplyStatus();
         }
 
-        /// <summary>可用积分不足基础价时禁用「下单」</summary>
+        /// <summary>平台第一方库存状态（售罄时红色；代售模式由下方按钮体现）</summary>
+        void RenderSupplyStatus()
+        {
+            _lblAvail.ForeColor = _availCanOrder ? Theme.Ok : Theme.Err;
+            string t = _availText;
+            if (string.IsNullOrEmpty(t))
+                t = _availCanOrder ? "可立即接单" : (_consignmentMode ? "平台已售罄" : "当前不可接单");
+            if (_availCanOrder && _readySlots > 0) t += "（余量 " + _readySlots.ToString("0") + "）";
+            _lblAvail.Text = "平台：" + t;
+
+            if (_consignmentMode) _lblConsHint.Text = "付费积分下单已开启";
+            if (_consHintOn != _consignmentMode)
+            {
+                _consHintOn = _consignmentMode;
+                _lblConsHint.Visible = _consHintOn;
+                ApplyLayout();
+            }
+        }
+
+        /// <summary>下单按钮：平台单按 available>=base_price，代售单按 paid_available>=lowest_price</summary>
         void UpdateOrderEnabled()
         {
-            bool can = _api.LoggedIn && _basePrice > 0 && _available >= _basePrice;
-            _btnOrder.Enabled = can;
-            _btnOrder.BackColor = can ? Theme.Accent : Color.FromArgb(64, 70, 86);
-            _btnOrder.ForeColor = can ? Color.White : Theme.TextDim;
-            _btnOrder.Cursor = can ? Cursors.Hand : Cursors.Default;
+            bool ready;
+            string text;
+            if (_consignmentMode)
+            {
+                ready = _consLowest > 0 && _paidAvailable >= _consLowest;
+                text = ready ? "付费积分下单" : "付费积分不足（去充值）";
+            }
+            else
+            {
+                ready = _availCanOrder && _basePrice > 0 && _available >= _basePrice;
+                text = !_availCanOrder ? "暂不可下单" : (ready ? "立即下单" : "积分不足（去充值）");
+            }
+            _btnOrder.Text = text;
+            _btnOrder.Enabled = _api.LoggedIn;
+            _btnOrder.BackColor = ready ? Theme.Accent : Color.FromArgb(64, 70, 86);
+            _btnOrder.ForeColor = ready ? Color.White : Theme.TextDim;
+            _btnOrder.Cursor = Cursors.Hand;
         }
 
         void RefreshAvailability()
@@ -663,7 +765,7 @@ namespace DDTDesktop
                 ShowPage(false);
                 ShowIntro();
                 Status(be.Code == "SESSION_REPLACED"
-                    ? "该 QQ 已在其他设备登录登录器，当前会话已下线"
+                    ? "该账号登录器在线设备已达上限（最多 3 台），本设备已下线"
                     : "登录已过期，请重新登录", true);
                 return;
             }
@@ -687,7 +789,74 @@ namespace DDTDesktop
         void OpenOrderDialog()
         {
             if (!_api.LoggedIn) { Status("请先登录", true); return; }
-            using (var dlg = new BossOrderDialog(_api, BossClient.ZoneLabel(_api.Zone), SubmitFromDialog))
+            if (!_consignmentMode) { ShowOrderDialog(); return; }
+            if (_priceBusy) return;
+
+            // 代售：点击后先向服务端询价，模态框里展示的是刚刚查询到的每单价格
+            // 主界面不显示询价过程，也不主动查代售价格，避免售罄后残留查询提示
+            _priceBusy = true;
+            string zone = _api.Zone;
+            RunBg(delegate
+            {
+                var me = _api.Me();
+                Ui(delegate
+                {
+                    _priceBusy = false;
+                    if (zone != _api.Zone) return;
+                    RenderMe(me);
+                    ShowOrderDialog();
+                });
+            }, delegate (Exception ex)
+            {
+                Ui(delegate { _priceBusy = false; HandleAuthError(ex); });
+            });
+        }
+
+        void ShowOrderDialog()
+        {
+            if (!_api.LoggedIn) { Status("请先登录", true); return; }
+
+            if (_consignmentMode)
+            {
+                if (_consLowest <= 0) { Status("代售暂不可下单，请刷新", true); return; }
+                if (_paidAvailable < _consLowest)
+                {
+                    Status("付费积分不足：代售需要 " + _consLowest.ToString("0") +
+                           "，当前付费 " + _paidAvailable.ToString("0"), true);
+                    OfferTopUp("代售仅支持付费积分",
+                        "活动赠金不能用于代售单。\n当前付费积分 " + _paidAvailable.ToString("0") +
+                        "，当前每单 " + _consLowest.ToString("0") + " 积分。\n可以去官网充值，或从其他区 0 手续费转入。");
+                    return;
+                }
+            }
+            else
+            {
+                if (!_availCanOrder)
+                {
+                    Status(_availText.Length > 0 ? _availText : "当前平台不可下单", true);
+                    RefreshMe();
+                    return;
+                }
+                if (_basePrice > 0 && _available < _basePrice)
+                {
+                    Status("积分不足：需要 " + _basePrice.ToString("0") + "，当前 " + _available.ToString("0"), true);
+                    OfferTopUp("可用积分不足",
+                        "平台下单需要 " + _basePrice.ToString("0") + " 分（当前可用 " + _available.ToString("0") +
+                        "）。\n可以去官网充值，或从其他区 0 手续费转入。");
+                    return;
+                }
+            }
+
+            var opt = new BossOrderOptions
+            {
+                ConsignmentMode = _consignmentMode,
+                ConsignmentPrice = (long)_consLowest,
+                AvailablePoints = _available,
+                PaidAvailable = _paidAvailable,
+                BasePrice = _basePrice,
+                EstimatedPrice = _estimatedPrice,
+            };
+            using (var dlg = new BossOrderDialog(_api, BossClient.ZoneLabel(_api.Zone), opt, SubmitFromDialog))
                 dlg.ShowDialog(this);
         }
 
@@ -698,7 +867,8 @@ namespace DDTDesktop
                 dlg.ShowDialog(this);
         }
 
-        internal void SubmitFromDialog(int channel, int room, string pass)
+        /// <summary>下单框回调：提交一笔新单（consignment=true 时显式走代售履约）</summary>
+        internal void SubmitFromDialog(int channel, int room, string pass, bool consignment)
         {
             if (!_api.LoggedIn) { Status("请先登录", true); return; }
             if (channel < 1 || channel > 3 || room <= 0)
@@ -706,16 +876,30 @@ namespace DDTDesktop
                 Status("频道 1~3、房间号为正整数", true);
                 return;
             }
+            long expected = consignment ? (long)_consLowest : 0;
+            if (consignment && expected <= 0) { Status("代售价格无效，请刷新后重试", true); return; }
+            DoCreateOrder(channel, room, pass, consignment, expected);
+        }
+
+        /// <summary>
+        /// 真正下单。request_id 只在「同一房间/同一模式/同一价格」的网络超时重试时复用；
+        /// 换房间、换模式、价变确认后重下都会生成新的 UUID。
+        /// </summary>
+        void DoCreateOrder(int channel, int room, string pass, bool consignment, long expected)
+        {
+            if (!_api.LoggedIn) { Status("请先登录", true); return; }
             pass = pass ?? "";
-            string key = _api.Zone + "|" + channel + "|" + room + "|" + pass;
+            string key = _api.Zone + "|" + channel + "|" + room + "|" + pass + "|" +
+                         (consignment ? "c" + expected : "p");
             if (key != _reqKey) { _reqKey = key; _reqId = Guid.NewGuid().ToString(); }
 
             string zone = _api.Zone;
             string reqId = _reqId;
-            Status("正在下单…", false);
+            Status(consignment ? "正在提交代售单…" : "正在下单…", false);
             RunBg(delegate
             {
-                var o = _api.CreateOrder(channel, room, pass, reqId);
+                var o = _api.CreateOrder(channel, room, pass, reqId,
+                                         consignment ? "consignment" : null, expected);
                 Ui(delegate
                 {
                     if (zone != _api.Zone) return;
@@ -723,20 +907,97 @@ namespace DDTDesktop
                     _reqId = "";
                     _activeOrders.Add(o);
                     RebuildOrderCards();
-                    Status("订单已受理，等待 Boss 号进房…", false);
+                    Status(consignment ? "代售订单已受理，等待 Boss 号进房…" : "订单已受理，等待 Boss 号进房…", false);
                     _poll.Start();
+                    RefreshMe();   // 下单会预占积分，立刻刷新一次余额
                 });
             }, delegate (Exception ex)
             {
-                Ui(delegate
-                {
-                    var be = ex as BossApiException;
-                    // 网络超时（无 HTTP 响应）保留 request_id 以便幂等重试
-                    if (be != null && be.Status == 0) Status("下单请求超时，可原样重试", true);
-                    else { _reqKey = ""; Status("下单失败：" + ex.Message, true); }
-                    HandleAuthError(ex);
-                });
+                Ui(delegate { HandleSubmitError(ex, channel, room, pass, consignment); });
             });
+        }
+
+        /// <summary>下单失败分类处理：价变二次确认 / 模式互斥 / 积分不足闭环 / 顶号 / 超时幂等</summary>
+        void HandleSubmitError(Exception ex, int channel, int room, string pass, bool consignment)
+        {
+            var be = ex as BossApiException;
+            if (be == null) { _reqKey = ""; Status("下单失败：" + ex.Message, true); return; }
+
+            if (be.Status == 401)
+            {
+                _reqKey = "";
+                HandleAuthError(be);
+                return;
+            }
+            if (be.Status == 0)
+            {
+                // 没有收到 HTTP 响应：保留 request_id，原样重试不会重复扣费/下单
+                Status("下单请求超时，可原样重试", true);
+                return;
+            }
+
+            switch (be.Code)
+            {
+                case "CONSIGNMENT_PRICE_CHANGED":
+                    {
+                        long cur = be.CurrentPrice;
+                        _reqKey = "";
+                        _reqId = "";
+                        RefreshMe();
+                        bool go = ConfirmDialog.Ask(this, "代售价格已变动",
+                            "代售最低价已变为 " + cur + " 积分，是否按新价继续下单？");
+                        if (go && cur > 0) DoCreateOrder(channel, room, pass, true, cur);
+                        else Status("已放弃按新价下单", false);
+                        return;
+                    }
+                case "CONSIGNMENT_FIRST_PARTY_AVAILABLE":
+                    _reqKey = "";
+                    Status("平台已恢复接单，已切回平台下单模式", false);
+                    LoadAccount();
+                    return;
+                case "INSUFFICIENT_POINTS":
+                    _reqKey = "";
+                    Status("积分不足：平台单需要 " + _basePrice.ToString("0") + " 分", true);
+                    OfferTopUp("可用积分不足",
+                        "平台下单需要 " + _basePrice.ToString("0") + " 分。\n可以去官网充值，或从其他区 0 手续费转入。");
+                    return;
+                case "CONSIGNMENT_PAID_ONLY":
+                    _reqKey = "";
+                    Status("代售单仅支持付费积分（活动赠金不可用）", true);
+                    OfferTopUp("付费积分不足",
+                        "代售单只能使用充值/寄售付费积分。\n当前付费积分 " + _paidAvailable.ToString("0") +
+                        (_consLowest > 0 ? "，当前每单 " + _consLowest.ToString("0") + " 积分。" : "。") +
+                        "\n可以去官网充值，或从其他区 0 手续费转入。");
+                    return;
+                case "BOSS_CAPACITY_EXHAUSTED":
+                case "CONSIGNMENT_FULFILLMENT_UNAVAILABLE":
+                case "CONSIGNMENT_UNAVAILABLE":
+                case "CONSIGNMENT_CLOSED":
+                case "CONSIGNMENT_SUBSCRIPTION_ENABLED":
+                case "LAUNCHER_CONCURRENCY_EXCEEDED":
+                    _reqKey = "";
+                    Status(be.Message, true);
+                    RefreshMe();
+                    return;
+                case "DUPLICATE_ROOM_ORDER":
+                    _reqKey = "";
+                    Status("该频道房间已有进行中的订单，请勿重复下单", true);
+                    LoadAccount();
+                    return;
+                case "IDEMPOTENCY_CONFLICT":
+                    _reqKey = "";
+                    _reqId = "";
+                    Status(be.Message, true);
+                    return;
+            }
+
+            _reqKey = "";
+            Status("下单失败：" + be.Message, true);
+        }
+
+        void OfferTopUp(string title, string message)
+        {
+            BossTopUpDialog.Ask(this, title, message, _rechargeUrl, _transferUrl);
         }
 
         void PollTick()
@@ -754,10 +1015,12 @@ namespace DDTDesktop
                     try
                     {
                         var fresh = _api.GetOrder(id);
+                        bool terminal = BossClient.Bool(fresh, "is_terminal");
+                        if (terminal) needMe = true;   // 必须在后台判定：Ui 是异步投递，写在里面会赶不上后面的判断
                         Ui(delegate
                         {
                             if (zone != _api.Zone) return;
-                            if (BossClient.Bool(fresh, "is_terminal"))
+                            if (terminal)
                             {
                                 RemoveOrder(id);
                                 string st = BossClient.Str(fresh, "status");
@@ -765,7 +1028,6 @@ namespace DDTDesktop
                                 Status(st == "succeeded" ? "开 Boss 成功" :
                                        (!string.IsNullOrEmpty(msg) ? msg : "订单结束：" + StatusText(st)),
                                        st != "succeeded");
-                                needMe = true;
                             }
                             else
                             {
@@ -852,9 +1114,15 @@ namespace DDTDesktop
             string stage = BossClient.Str(o, "stage_text");
             if (string.IsNullOrEmpty(stage)) stage = StatusText(status);
             string dungeon = BossClient.Str(o, "dungeon_name");
-            string failure = BossClient.Str(o, "failure_message");
+            string failure = BossClient.Str(o, "failure_message") ?? "";   // 进行中订单没有该字段，Str 返回 null
 
-            var card = new Panel { BackColor = Theme.Card };
+            var card = new Panel
+            {
+                BackColor = Theme.Card,
+                // 先按宿主宽度建卡，右上角状态/右下角取消按钮才能右对齐（布局时还会再设一次）
+                Width = Math.Max(Dpi.S(80), _ordersHost.ClientSize.Width - Dpi.S(8)),
+                Height = Dpi.S(90),
+            };
             card.Paint += delegate (object s2, PaintEventArgs e2)
             {
                 var r = new RectangleF(0.5f, 0.5f, card.Width - 1, card.Height - 1);
@@ -886,6 +1154,11 @@ namespace DDTDesktop
 
             string detail = BossClient.Num(o, "channel", 0).ToString("0") + "区-" +
                             BossClient.Num(o, "room_no", 0).ToString("0") + "房";
+            string src = BossClient.Str(o, "fulfillment_source") ?? "platform";
+            double cprice = BossClient.Num(o, "consignment_price", 0);
+            detail += src == "consignment"
+                ? (cprice > 0 ? " · 代售 " + cprice.ToString("0") + "分" : " · 代售")
+                : " · 平台";
             if (!string.IsNullOrEmpty(dungeon)) detail += " · " + dungeon;
             var d = new Label
             {
@@ -898,11 +1171,14 @@ namespace DDTDesktop
             };
             card.Controls.Add(d);
 
+            // can_cancel 阶段（Boss 号已进房、等玩家移交房主）用琥珀色加粗提醒
+            bool handover = failure.Length == 0 && canCancel;
             var stg = new Label
             {
                 Text = failure.Length > 0 ? failure : stage,
-                ForeColor = failure.Length > 0 ? Theme.Err : Theme.TextMain,
-                Font = new Font("Segoe UI", 7.5F),
+                ForeColor = failure.Length > 0 ? Theme.Err
+                          : handover ? Color.FromArgb(240, 190, 100) : Theme.TextMain,
+                Font = new Font("Segoe UI", 7.5F, handover ? FontStyle.Bold : FontStyle.Regular),
                 AutoSize = false,
                 Location = new Point(Dpi.S(8), Dpi.S(40)),
                 Size = new Size(card.Width - Dpi.S(16), Dpi.S(26)),
@@ -925,6 +1201,15 @@ namespace DDTDesktop
             cancel.FlatAppearance.BorderSize = 0;
             cancel.Click += delegate { CancelOrder((long)cancel.Tag); };
             card.Controls.Add(cancel);
+
+            // 卡片宽度由布局统一设置，这里跟随重排右侧对齐的控件
+            card.SizeChanged += delegate
+            {
+                st.Left = Math.Max(Dpi.S(80), card.Width - Dpi.S(76));
+                cancel.Left = Math.Max(Dpi.S(90), card.Width - Dpi.S(72));
+                d.Width = Math.Max(Dpi.S(40), card.Width - Dpi.S(16));
+                stg.Width = Math.Max(Dpi.S(40), card.Width - Dpi.S(16));
+            };
 
             return card;
         }
