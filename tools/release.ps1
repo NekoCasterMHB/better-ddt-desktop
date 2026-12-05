@@ -4,10 +4,12 @@
 # 用法（在仓库根目录或任意目录）：
 #   powershell -ExecutionPolicy Bypass -File tools\release.ps1 -Notes "本次更新说明"
 #   powershell ... tools\release.ps1 -Version 0.11.34 -Notes "..."
-#     可选：-DryRun（只构建不提交/不发版）、-NoWait（不等 CI）、-IncludeWorker（连同 update-worker 一起提交）、
-#           -SkipDesktop（不复制到桌面）、-WaitMinutes 20
+#     可选：-DryRun（只构建不提交/不发版）、-NoWait（不等 CI，直接用本地产物建 Release）、
+#           -IncludeWorker（连同 update-worker 一起提交）、-SkipDesktop（不复制到桌面）、-WaitMinutes 20
 #
 # 约定：
+#   · 默认流程：push tag 后等 CI 构建并发布 Release（附件由 CI 产出），脚本再上传更新服务、更新桌面。
+#     **不要**在 tag 刚推上去时本地 gh release create：草稿 + 大文件上传失败会把 CI 刚发布的 Release 删掉。
 #   · 版本号只改 src\DDTDesktop\AppInfo.cs；打包脚本、Worker、更新检测都从这里取。
 #   · 提交时逐个路径 add（src / build / docs / tools / README ...），默认不包含 update-worker 与 tools\tmp。
 #   · 单文件 exe 固定以 BetterDDTDesktop.exe 编译（程序集名稳定），再复制成带版本号的文件。
@@ -172,8 +174,12 @@ try {
         Info "tag v$ver 已推送（CI 会同时构建便携包 + 单文件 exe）"
     }
 
-    # ---------- 4) GitHub Release（用本地构建产物，避免等 CI） ----------
-    Step "创建 GitHub Release"
+    # ---------- 4) GitHub Release ----------
+    # 默认**等 CI** 创建（tag 触发 release.yml，约 3~8 分钟）。不要在 tag 刚推上去就本地
+    # `gh release create` 抢跑：gh 先建草稿、大文件上传很慢；CI 同时把同一个 release 发布后，
+    # 本地 gh 上传失败会清理自己的草稿，把 CI 刚发布的 Release 一起删掉（v0.11.34/35 踩过）。
+    # -NoWait 才走本地创建（CI 不可用/失败时的兜底）。
+    Step "准备 Release 正文"
     $body = @"
 ## v$ver
 
@@ -192,26 +198,59 @@ $Notes
     $notesFile = Join-Path $env:TEMP "ddt-release-notes-$ver.md"
     [IO.File]::WriteAllText($notesFile, $body, (New-Object System.Text.UTF8Encoding($false)))
 
-    # 注意：$ErrorActionPreference=Stop 时，原生命令往 stderr 写一行（如 gh 的 "release not found"）
-    # 会变成终止性错误。这里临时把 stderr 丢掉并降级错误处理，只看退出码。
-    $releaseExists = $false
-    $prevEap = $ErrorActionPreference
-    $ErrorActionPreference = "Continue"
-    try {
-        & gh release view "v$ver" --json tagName 2>$null | Out-Null
-        $releaseExists = ($LASTEXITCODE -eq 0)
-    }
-    catch { $releaseExists = $false }
-    finally { $ErrorActionPreference = $prevEap }
-    if ($releaseExists) {
-        Info "Release 已存在（CI 抢先创建？），改为上传/覆盖附件"
-        & gh release upload "v$ver" $zip $exe --clobber
+    if ($NoWait) {
+        Step "创建 GitHub Release（本地构建，不等 CI）"
+        # 注意：$ErrorActionPreference=Stop 时，原生命令往 stderr 写一行（如 gh 的 "release not found"）
+        # 会变成终止性错误。这里临时把 stderr 丢掉并降级错误处理，只看退出码。
+        $releaseExists = $false
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        try {
+            & gh release view "v$ver" --json tagName 2>$null | Out-Null
+            $releaseExists = ($LASTEXITCODE -eq 0)
+        }
+        catch { $releaseExists = $false }
+        finally { $ErrorActionPreference = $prevEap }
+        if ($releaseExists) {
+            Info "Release 已存在，改为上传/覆盖附件"
+            & gh release upload "v$ver" $zip $exe --clobber
+        }
+        else {
+            & gh release create "v$ver" --verify-tag --title "v$ver" --notes-file $notesFile $zip $exe
+        }
+        if ($LASTEXITCODE -ne 0) { Fail "创建/更新 GitHub Release 失败" }
+        Info "Release v$ver 已发布（本地）"
     }
     else {
-        & gh release create "v$ver" --verify-tag --title "v$ver" --notes-file $notesFile $zip $exe
+        Step "等待 CI 创建 Release（最多 $WaitMinutes 分钟）"
+        $deadline = (Get-Date).AddMinutes($WaitMinutes)
+        $ready = $false
+        $lastState = ""
+        while ((Get-Date) -lt $deadline) {
+            Start-Sleep -Seconds 15
+            $prevEap = $ErrorActionPreference
+            $ErrorActionPreference = "Continue"
+            try {
+                $json = & gh release view "v$ver" --json assets,isDraft 2>$null
+                if ($LASTEXITCODE -eq 0 -and $json) {
+                    $rel = $json | ConvertFrom-Json
+                    $n = @($rel.assets).Count
+                    if ($n -ge 2 -and -not $rel.isDraft) { $ready = $true; break }
+                    $st = "assets=$n draft=" + $rel.isDraft
+                    if ($st -ne $lastState) { Info "Release 状态：$st"; $lastState = $st }
+                }
+            }
+            catch { }
+            finally { $ErrorActionPreference = $prevEap }
+        }
+        if (-not $ready) {
+            Fail "等待 CI 超时：Release v$ver 还没就绪。可到 Actions 页面查看，或用 -NoWait 本地创建"
+        }
+        # 用带更新说明的正文覆盖 CI 的默认模板（附件保持 CI 产物）
+        & gh release edit "v$ver" --notes-file $notesFile
+        if ($LASTEXITCODE -ne 0) { Write-Warning "更新 Release 正文失败（不影响附件）" }
+        Info "Release v$ver 已发布（CI）"
     }
-    if ($LASTEXITCODE -ne 0) { Fail "创建/更新 GitHub Release 失败" }
-    Info "Release v$ver 已发布"
 
     # ---------- 5) 上传更新服务 ----------
     Step "上传更新服务"
