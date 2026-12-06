@@ -17,7 +17,19 @@ namespace DDTDesktop
             Text = title;
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.CenterParent;
-            ClientSize = new Size(400, 176);
+            // 按内容自动加高：长提示（多行）不再被截断
+            int msgH = 52;
+            try
+            {
+                using (var f = new Font("Segoe UI", 9.5F))
+                {
+                    var sz = TextRenderer.MeasureText(message ?? "", f, new Size(360, 4000),
+                        TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl);
+                    msgH = Math.Max(40, sz.Height);
+                }
+            }
+            catch { }
+            ClientSize = new Size(400, Math.Max(176, msgH + 148));
             BackColor = Theme.Panel;
             ShowInTaskbar = false;
             KeyPreview = true;
@@ -77,7 +89,8 @@ namespace DDTDesktop
                 g.DrawString(Text, Theme.GetFont("Segoe UI", 11F, FontStyle.Bold), b, Dpi.S(20), Dpi.S(18));
             using (var b = new SolidBrush(Theme.TextDim))
             {
-                var rect = new RectangleF(Dpi.S(20), Dpi.S(56), Width - Dpi.S(40), Dpi.S(52));
+                float mh = Math.Max(Dpi.S(40), Height - Dpi.S(126));
+                var rect = new RectangleF(Dpi.S(20), Dpi.S(56), Width - Dpi.S(40), mh);
                 g.DrawString(_message, Theme.GetFont("Segoe UI", 9.5F), b, rect);
             }
         }

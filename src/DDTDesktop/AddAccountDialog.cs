@@ -34,6 +34,15 @@ namespace DDTDesktop
         readonly Label _stepTip = new Label();
         readonly IconGlyphButton _closeBtn = new IconGlyphButton { Kind = Icons.Kind.Close };
 
+        // 高级选项：可选的 2 级密码（本地加密保存）
+        readonly DarkCheckBox _advanced = new DarkCheckBox();
+        readonly DarkTextBox _secondBox = new DarkTextBox();
+        readonly IconGlyphButton _secondEye = new IconGlyphButton { Kind = Icons.Kind.Eye };
+        readonly Label _decl = new Label();
+        Label _secondLabel;
+        DarkField _secondFrame;
+        bool _secondPlain;
+
         readonly string _title;
         Account _result;
         bool _passwordVisible;
@@ -57,7 +66,7 @@ namespace DDTDesktop
             DoubleBuffered = true;
 
             var fieldFont = Theme.UiFont("Segoe UI", 11F);
-            foreach (var c in new Control[] { _platBox, _userBox, _passBox, _serverBox, _noteBox })
+            foreach (var c in new Control[] { _platBox, _userBox, _passBox, _serverBox, _noteBox, _secondBox })
                 c.Font = fieldFont;
             _platBox.TextFont = Theme.GetFont("Segoe UI", 11F);
             _platBox.DrawFrame = false;
@@ -157,6 +166,50 @@ namespace DDTDesktop
             _errLabel.Font = Theme.UiFont("Segoe UI", 10F);
             _step2.Controls.Add(_errLabel);
 
+            // ---------- 高级选项：2 级密码（可选，本地加密） ----------
+            _advanced.Text = "高级选项（2 级密码）";
+            _advanced.ForeColor = Theme.TextMain;
+            _advanced.Font = Theme.UiFont("Segoe UI", 10F);
+            _advanced.AutoSize = true;
+            _advanced.BackColor = Color.Transparent;
+            _advanced.Location = new Point(LabelX, y + _fieldH + 88);
+            _advanced.CheckedChanged += delegate
+            {
+                bool show = _advanced.Checked;
+                if (_secondLabel != null) _secondLabel.Visible = show;
+                if (_secondFrame != null) _secondFrame.Visible = show;
+            };
+            _step2.Controls.Add(_advanced);
+
+            _decl.SetBounds(LabelX, y + _fieldH + 112, FieldX + FieldW - LabelX, 34);
+            _decl.Text = "账号信息完全保存在本地，不会上传；保存的密码使用 Windows DPAPI 加密，换电脑/换用户无法解密。";
+            _decl.ForeColor = Theme.TextDim;
+            _decl.Font = Theme.UiFont("Segoe UI", 8.5F);
+            _step2.Controls.Add(_decl);
+
+            _secondLabel = AddLabel(_step2, "2级密码", y + _fieldH + 152);
+            _secondBox.MaxLength = 32;
+            _secondBox.UseSystemPasswordChar = true;
+            _secondFrame = PlaceField(_step2, _secondBox, y + _fieldH + 152);
+            _secondEye.Size = new Size(24, 24);
+            _secondEye.FlatStyle = FlatStyle.Flat;
+            _secondEye.FlatAppearance.BorderSize = 0;
+            _secondEye.FlatAppearance.MouseOverBackColor = Theme.CardHover;
+            _secondEye.BackColor = Theme.Card;
+            _secondEye.ForeColor = Theme.TextDim;
+            _secondEye.Cursor = Cursors.Hand;
+            _secondEye.Click += delegate
+            {
+                _secondPlain = !_secondPlain;
+                _secondBox.UseSystemPasswordChar = !_secondPlain;
+                _secondEye.Kind = _secondPlain ? Icons.Kind.EyeOff : Icons.Kind.Eye;
+                _secondEye.Invalidate();
+            };
+            _secondFrame.SetAccessory(_secondEye, 38);
+            _secondEye.BringToFront();
+            _secondLabel.Visible = false;
+            _secondFrame.Visible = false;
+
             _nextBtn.Text = "上一步";
             _nextBtn.Size = new Size(120, 42);
             _nextBtn.Location = new Point(ClientSize.Width - 316, ClientSize.Height - 56);
@@ -202,6 +255,11 @@ namespace DDTDesktop
                 _passBox.Text = existing.Pass;
                 _serverBox.Text = Servers.NameOfId(existing.ServerId);
                 _noteBox.Text = existing.Note;
+                if (existing.HasSecondPass)
+                {
+                    _advanced.Checked = true;
+                    _secondBox.Text = existing.SecondPass;
+                }
                 ShowStep(2);                 // 编辑：直接进第二步
             }
             else
@@ -359,7 +417,7 @@ namespace DDTDesktop
             return b;
         }
 
-        void AddLabel(Control parent, string text, int y)
+        Label AddLabel(Control parent, string text, int y)
         {
             var l = new Label
             {
@@ -370,6 +428,7 @@ namespace DDTDesktop
             };
             l.Location = new Point(LabelX, y + Math.Max(0, (_fieldH - l.Height) / 2));
             parent.Controls.Add(l);
+            return l;
         }
 
         /// <summary>控件按自身实际高度在行内垂直居中（DPI 感知下高度由字体决定）</summary>
@@ -414,6 +473,11 @@ namespace DDTDesktop
                 Note = _noteBox.Text.Trim(),
             };
             a.Pass = pass;
+            if (_advanced.Checked)
+            {
+                string second = (_secondBox.Text ?? "").Trim();
+                if (second.Length > 0) a.SecondPass = second;
+            }
             _result = a;
             DialogResult = DialogResult.OK;
             Close();

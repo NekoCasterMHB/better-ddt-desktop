@@ -54,6 +54,7 @@ namespace DDTDesktop
     public class RecScript
     {
         public string Name = "";
+        public string Desc = "";        // 脚本描述（给玩家自己看的备注）
         public string Mode = "min";     // min / full
         public int SurfaceW = 1000, SurfaceH = 600;
         public string Created = "";
@@ -63,6 +64,7 @@ namespace DDTDesktop
         public string Hotkey = "";        // 例如 "Ctrl+F8"；空 = 未设置
         public int Times = 1;             // 播放次数（1~999）
         public int IntervalMs = 1000;     // 两次播放之间的间隔（毫秒）
+        public double Speed = 1.0;        // 回放倍速（0.5~3.0，等待/拖拽按比例缩放）
 
         public string HotkeyName { get { return string.IsNullOrEmpty(Hotkey) ? "未设置快捷键" : Hotkey; } }
 
@@ -81,16 +83,23 @@ namespace DDTDesktop
 
         public static List<RecScript> LoadAll()
         {
+            return File.Exists(StorePath) ? LoadFile(StorePath) : new List<RecScript>();
+        }
+
+        /// <summary>从任意路径读取脚本（也用于导入）</summary>
+        public static List<RecScript> LoadFile(string path)
+        {
             var list = new List<RecScript>();
             try
             {
-                if (!File.Exists(StorePath)) return list;
-                var root = XElement.Load(StorePath);
+                if (string.IsNullOrEmpty(path) || !File.Exists(path)) return list;
+                var root = XElement.Load(path);
                 foreach (var el in root.Elements("Script"))
                 {
                     var s = new RecScript
                     {
                         Name = Str(el, "Name", "未命名"),
+                        Desc = Str(el, "Desc", ""),
                         Mode = Str(el, "Mode", "min"),
                         SurfaceW = Int(el, "W", 1000),
                         SurfaceH = Int(el, "H", 600),
@@ -98,6 +107,7 @@ namespace DDTDesktop
                         Hotkey = Str(el, "Key", ""),
                         Times = Math.Max(1, Math.Min(999, Int(el, "Times", 1))),
                         IntervalMs = Math.Max(0, Math.Min(600000, Int(el, "Gap", 1000))),
+                        Speed = Math.Max(0.25, Math.Min(4.0, Int(el, "Speed", 100) / 100.0)),
                     };
                     if (s.Mode != "full") s.Mode = "min";
                     foreach (var a in el.Elements("A"))
@@ -128,54 +138,64 @@ namespace DDTDesktop
 
         public static void SaveAll(List<RecScript> list)
         {
+            try { SaveFile(StorePath, list); } catch { }
+        }
+
+        /// <summary>写到任意路径（也用于导出）；失败会抛异常，调用方决定是否提示</summary>
+        public static void SaveFile(string path, List<RecScript> list)
+        {
+            if (string.IsNullOrEmpty(path)) throw new ArgumentException("路径为空");
+            var root = new XElement("Scripts");
+            foreach (var s in list)
+            {
+                var el = new XElement("Script",
+                    new XAttribute("Name", s.Name ?? ""),
+                    new XAttribute("Desc", s.Desc ?? ""),
+                    new XAttribute("Mode", s.Mode),
+                    new XAttribute("W", s.SurfaceW),
+                    new XAttribute("H", s.SurfaceH),
+                    new XAttribute("Created", s.Created ?? ""),
+                    new XAttribute("Key", s.Hotkey ?? ""),
+                    new XAttribute("Times", s.Times),
+                    new XAttribute("Gap", s.IntervalMs),
+                    new XAttribute("Speed", (int)Math.Round(Math.Max(0.25, Math.Min(4.0, s.Speed)) * 100)));
+                foreach (var a in s.Actions)
+                {
+                    var ae = new XElement("A",
+                        new XAttribute("T", a.Type.ToString()));
+                    if (a.Type == RecType.Wait)
+                    {
+                        ae.Add(new XAttribute("Ms", a.Ms));
+                    }
+                    else if (a.Type == RecType.Click || a.Type == RecType.Wheel)
+                    {
+                        ae.Add(new XAttribute("X", a.X), new XAttribute("Y", a.Y));
+                        if (a.Type == RecType.Click) ae.Add(new XAttribute("B", a.Button));
+                        else ae.Add(new XAttribute("D", a.Delta));
+                    }
+                    else if (a.Type == RecType.Drag)
+                    {
+                        ae.Add(new XAttribute("X", a.X), new XAttribute("Y", a.Y),
+                               new XAttribute("X2", a.X2), new XAttribute("Y2", a.Y2),
+                               new XAttribute("Ms", a.Ms));
+                        foreach (var p in a.Path)
+                            ae.Add(new XElement("P", new XAttribute("X", p.X), new XAttribute("Y", p.Y)));
+                    }
+                    else
+                    {
+                        ae.Add(new XAttribute("Vk", a.Vk), new XAttribute("M", a.Mods));
+                    }
+                    el.Add(ae);
+                }
+                root.Add(el);
+            }
             try
             {
-                var root = new XElement("Scripts");
-                foreach (var s in list)
-                {
-                    var el = new XElement("Script",
-                        new XAttribute("Name", s.Name ?? ""),
-                        new XAttribute("Mode", s.Mode),
-                        new XAttribute("W", s.SurfaceW),
-                        new XAttribute("H", s.SurfaceH),
-                        new XAttribute("Created", s.Created ?? ""),
-                        new XAttribute("Key", s.Hotkey ?? ""),
-                        new XAttribute("Times", s.Times),
-                        new XAttribute("Gap", s.IntervalMs));
-                    foreach (var a in s.Actions)
-                    {
-                        var ae = new XElement("A",
-                            new XAttribute("T", a.Type.ToString()));
-                        if (a.Type == RecType.Wait)
-                        {
-                            ae.Add(new XAttribute("Ms", a.Ms));
-                        }
-                        else if (a.Type == RecType.Click || a.Type == RecType.Wheel)
-                        {
-                            ae.Add(new XAttribute("X", a.X), new XAttribute("Y", a.Y));
-                            if (a.Type == RecType.Click) ae.Add(new XAttribute("B", a.Button));
-                            else ae.Add(new XAttribute("D", a.Delta));
-                        }
-                        else if (a.Type == RecType.Drag)
-                        {
-                            ae.Add(new XAttribute("X", a.X), new XAttribute("Y", a.Y),
-                                   new XAttribute("X2", a.X2), new XAttribute("Y2", a.Y2),
-                                   new XAttribute("Ms", a.Ms));
-                            foreach (var p in a.Path)
-                                ae.Add(new XElement("P", new XAttribute("X", p.X), new XAttribute("Y", p.Y)));
-                        }
-                        else
-                        {
-                            ae.Add(new XAttribute("Vk", a.Vk), new XAttribute("M", a.Mods));
-                        }
-                        el.Add(ae);
-                    }
-                    root.Add(el);
-                }
-                Directory.CreateDirectory(Paths.DataDir);
-                root.Save(StorePath);
+                string dir = Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             }
             catch { }
+            root.Save(path);
         }
 
         static RecType ParseType(string s)

@@ -5,19 +5,27 @@ using System.Windows.Forms;
 
 namespace DDTDesktop
 {
+    /// <summary>在游戏画面上点选一个位置；返回 false 表示取消</summary>
+    public delegate bool SurfacePointPicker(IWin32Window owner, out Point point, out string button);
+
     public class ActionEditDialog : Form
     {
         readonly RecAction _a;
         readonly Size _surface;
+        readonly SurfacePointPicker _pick;
+        int _x, _y;
 
         TextBox _t1, _t2, _t3, _t4, _t5, _key;
         SelectBox _button, _dir;
         CheckBox _ctrl, _shift, _alt;
+        Label _pos;
+        Button _pickBtn;
 
-        ActionEditDialog(RecAction a, Size surface)
+        ActionEditDialog(RecAction a, Size surface, SurfacePointPicker pick)
         {
             _a = a;
             _surface = surface;
+            _pick = pick;
             AutoScaleMode = AutoScaleMode.None;
             Text = "编辑动作";
             FormBorderStyle = FormBorderStyle.None;
@@ -45,8 +53,35 @@ namespace DDTDesktop
                     _t1 = Field("等待毫秒", ref y, a.Ms.ToString());
                     break;
                 case RecType.Click:
-                    _t1 = Field("X（0~" + (surface.Width - 1) + "）", ref y, a.X.ToString());
-                    _t2 = Field("Y（0~" + (surface.Height - 1) + "）", ref y, a.Y.ToString());
+                    _x = a.X;
+                    _y = a.Y;
+                    _pos = new Label
+                    {
+                        Text = "位置：(" + _x + ", " + _y + ")",
+                        ForeColor = Theme.TextMain,
+                        Font = Theme.UiFont("Segoe UI", 10F),
+                        Location = new Point(22, y),
+                        AutoSize = true,
+                    };
+                    Controls.Add(_pos);
+                    y += 28;
+
+                    _pickBtn = new Button
+                    {
+                        Text = "点选游戏画面",
+                        Location = new Point(22, y),
+                        Size = new Size(ClientSize.Width - 44, 34),
+                        FlatStyle = FlatStyle.Flat,
+                        BackColor = Theme.Accent,
+                        ForeColor = Color.White,
+                        Font = Theme.UiFont("Segoe UI", 10F, FontStyle.Bold),
+                        Cursor = Cursors.Hand,
+                    };
+                    _pickBtn.FlatAppearance.BorderSize = 0;
+                    _pickBtn.Click += delegate { PickPoint(); };
+                    Controls.Add(_pickBtn);
+                    y += 42;
+
                     _button = ButtonPick("鼠标键", ref y, a.Button);
                     break;
                 case RecType.Wheel:
@@ -191,6 +226,41 @@ namespace DDTDesktop
             return c;
         }
 
+        void PickPoint()
+        {
+            if (_pick == null)
+            {
+                MessageBox.Show(this, "请先打开游戏标签，再点选位置", "编辑动作");
+                return;
+            }
+            Point p = Point.Empty;
+            string b = null;
+            bool ok = false;
+            // 取点期间把本对话框移到屏幕外：既不遮挡游戏，又保持窗口仍可见/活动，
+            // 避免 Hide() 后 Windows 把前台切到别的应用窗口。
+            Rectangle oldBounds = Bounds;
+            bool moved = false;
+            try
+            {
+                Location = new Point(-32000, -32000);
+                moved = true;
+                ok = _pick(this, out p, out b);
+            }
+            finally
+            {
+                if (moved)
+                {
+                    try { Bounds = oldBounds; Activate(); } catch { }
+                }
+            }
+            if (!ok) return;
+            _x = p.X;
+            _y = p.Y;
+            if (_pos != null) _pos.Text = "位置：(" + _x + ", " + _y + ")";
+            if (_button != null && !string.IsNullOrEmpty(b))
+                _button.SetSelected(b == "right" ? 1 : b == "middle" ? 2 : 0);
+        }
+
         bool Apply()
         {
             try
@@ -201,8 +271,8 @@ namespace DDTDesktop
                         _a.Ms = ClampInt(_t1.Text, 0, 600000);
                         break;
                     case RecType.Click:
-                        _a.X = ClampInt(_t1.Text, 0, _surface.Width - 1);
-                        _a.Y = ClampInt(_t2.Text, 0, _surface.Height - 1);
+                        _a.X = Math.Max(0, Math.Min(_surface.Width - 1, _x));
+                        _a.Y = Math.Max(0, Math.Min(_surface.Height - 1, _y));
                         _a.Button = _button.SelectedIndex == 1 ? "right" : _button.SelectedIndex == 2 ? "middle" : "left";
                         break;
                     case RecType.Wheel:
@@ -245,9 +315,9 @@ namespace DDTDesktop
         }
 
         /// <summary>弹出编辑框；返回 true 表示已修改</summary>
-        public static bool Show(IWin32Window owner, RecAction a, Size surface)
+        public static bool Show(IWin32Window owner, RecAction a, Size surface, SurfacePointPicker pick)
         {
-            using (var dlg = new ActionEditDialog(a, surface))
+            using (var dlg = new ActionEditDialog(a, surface, pick))
                 return dlg.ShowDialog(owner) == DialogResult.OK;
         }
 

@@ -233,14 +233,21 @@ namespace DDTDesktop
             _pass.Provider = delegate
             {
                 var list = new List<PassEntry>();
+                var accounts = AccountStore.Load();
                 foreach (var t in _tabs)
                 {
                     bool hasNote = !string.IsNullOrWhiteSpace(t.Note);
+                    Account acc = null;
+                    foreach (var a in accounts)
+                    {
+                        if (a.Platform == t.Platform && a.User == t.User) { acc = a; break; }
+                    }
                     list.Add(new PassEntry
                     {
                         Panel = t.Panel,
                         Title = hasNote ? t.Note : t.User,
                         Sub = hasNote ? t.User : "",
+                        Account = acc,
                     });
                 }
                 return list;

@@ -13,7 +13,7 @@ namespace DDTDesktop
         {
             Home, Sound, Mute, Refresh, Close, Settings,
             Minimize, Maximize, Restore, Toolbox, Gamepad, More,
-            Edit, Delete, Eye, EyeOff, Chevron,
+            Edit, Delete, Eye, EyeOff, Chevron, Rename, Key, List,
         }
 
         static PointF P(float ox, float oy, float s, float x, float y)
@@ -162,6 +162,38 @@ namespace DDTDesktop
                         P(ox, oy, s, .41f, .74f),
                     });
                     g.DrawLine(pen, P(ox, oy, s, .26f, .59f), P(ox, oy, s, .41f, .74f));
+                    break;
+
+                case Kind.Rename:
+                    // 标签：表示给脚本命名/加备注
+                    g.DrawPolygon(pen, new PointF[]
+                    {
+                        P(ox, oy, s, .16f, .50f), P(ox, oy, s, .42f, .22f),
+                        P(ox, oy, s, .84f, .22f), P(ox, oy, s, .84f, .78f),
+                        P(ox, oy, s, .42f, .78f),
+                    });
+                    g.DrawEllipse(pen, P(ox, oy, s, .32f, .46f).X, P(ox, oy, s, .32f, .46f).Y,
+                                  s * .08f, s * .08f);
+                    break;
+
+                case Kind.Key:
+                    // 钥匙：左侧圆环 + 右侧钥匙杆与齿
+                    g.DrawEllipse(pen, P(ox, oy, s, .16f, .36f).X, P(ox, oy, s, .16f, .36f).Y,
+                                  s * .28f, s * .28f);
+                    g.DrawLine(pen, P(ox, oy, s, .44f, .50f), P(ox, oy, s, .86f, .50f));
+                    g.DrawLine(pen, P(ox, oy, s, .70f, .50f), P(ox, oy, s, .70f, .68f));
+                    g.DrawLine(pen, P(ox, oy, s, .84f, .50f), P(ox, oy, s, .84f, .63f));
+                    break;
+
+                case Kind.List:
+                    // 列表：三行圆点 + 横线（表示动作列表/编辑）
+                    for (int i = 0; i < 3; i++)
+                    {
+                        float yy = .26f + i * .24f;
+                        g.DrawEllipse(pen, P(ox, oy, s, .14f, yy - .035f).X, P(ox, oy, s, .14f, yy - .035f).Y,
+                                      s * .07f, s * .07f);
+                        g.DrawLine(pen, P(ox, oy, s, .34f, yy), P(ox, oy, s, .86f, yy));
+                    }
                     break;
 
                 case Kind.Delete:

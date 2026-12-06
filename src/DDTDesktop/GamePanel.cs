@@ -567,6 +567,29 @@ namespace DDTDesktop
             return n > 0;
         }
 
+        /// <summary>
+        /// 把文本填进游戏当前输入框并回车（多开助手「填入2级密码」用）。
+        /// 调用前请确保游戏里 2 级密码输入框已经获得焦点。
+        /// </summary>
+        public bool FillTextAndEnter(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return false;
+            bool ok = false;
+            try { ok = PasteText(text); } catch { ok = false; }
+            if (!ok) return false;
+
+            try { System.Threading.Thread.Sleep(80); } catch { }
+            try
+            {
+                const int VK_RETURN = 13;
+                if (!PlaybackKey(VK_RETURN, true, 0, 1500)) PlaybackKeyFallback(VK_RETURN, true, 0);
+                try { System.Threading.Thread.Sleep(30); } catch { }
+                if (!PlaybackKey(VK_RETURN, false, 0, 1500)) PlaybackKeyFallback(VK_RETURN, false, 0);
+                return true;
+            }
+            catch { return false; }
+        }
+
         static int SendUnicodeText(string text)
         {
             int sent = 0;
@@ -966,6 +989,14 @@ namespace DDTDesktop
                 if (sid == _session) ReportDisconnect(kind, detail);
             });
             _browser.JsDialogHandler = new AutoConfirmJsDialogHandler();
+            // 变速：插件进程通常在页面加载完成前就创建了，必须在导航开始时就登记标签，
+            // 否则 ppapi 进程会被当作"无主"，倍速下拉写不进去（表现为倍速不生效）。
+            _browser.FrameLoadStart += delegate (object fs, FrameLoadStartEventArgs e)
+            {
+                if (sid != _session) return;
+                try { if (e.Frame != null && e.Frame.IsMain) SpeedEngine.TabStarted(this); }
+                catch { }
+            };
             // CEF 的 SetZoomLevel 是"当前页面临时缩放"，跨域导航后会被重置回 100%：
             // 登录页 ddts.wan.com → 游戏页 ddt.7road.net 正好是跨域，zoom 一丢，
             // 窗口已经是 1000×600×缩放 的物理尺寸，游戏就缩在左上角不再跟着窗口放大。

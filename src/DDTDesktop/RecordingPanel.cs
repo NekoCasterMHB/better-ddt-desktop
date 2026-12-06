@@ -22,19 +22,21 @@ namespace DDTDesktop
         readonly Panel _editPage = new Panel();
         readonly Label _cardsTitle = new Label();
         readonly Label _cardsStatus = new Label();
-        readonly Button _newRecBtn = new Button();
+        readonly Button _newRecBtn = new Button(), _importBtn = new Button(), _exportBtn = new Button();
         readonly Panel _cardsHost = new Panel();
         readonly Button _backBtn = new Button();
         readonly Label _nameLabel = new Label();
         readonly Button _actionBtn = new Button();
         readonly Label _status = new Label();
         readonly Panel _list = new Panel();
+        Panel _dropLine;   // 拖动排序时的插入位置指示线
         readonly Label _empty = new Label();
-        readonly Button _editBtn = new Button(), _waitBtn = new Button(), _delActBtn = new Button(),
-                       _upBtn = new Button(), _downBtn = new Button();
+        readonly Button _editBtn = new Button(), _clickBtn = new Button(), _waitBtn = new Button(),
+                       _delActBtn = new Button(), _upBtn = new Button(), _downBtn = new Button();
 
         readonly List<RecScript> _all = new List<RecScript>();
         RecScript _cur;
+        RecScript _selScript;   // 卡片列表里当前选中的脚本（导出用）
         int _sel = -1;
         readonly List<ActionRow> _rows = new List<ActionRow>();
 
@@ -120,6 +122,7 @@ namespace DDTDesktop
 
             _all.AddRange(ScriptStore.LoadAll());
             if (_all.Count > 0) _cur = _all[0];
+            _selScript = _cur;
             ShowCards();
             ReRegisterHotkeys();
         }
@@ -140,6 +143,13 @@ namespace DDTDesktop
             MakeBtn(_newRecBtn, "● 开始录制", delegate { BeginRecording(); });
             _newRecBtn.ForeColor = Theme.Ok;
             _cardsPage.Controls.Add(_newRecBtn);
+
+            MakeBtn(_importBtn, "导入", delegate { ImportScripts(); });
+            MakeBtn(_exportBtn, "导出", delegate { ExportScripts(); });
+            _importBtn.Font = Theme.UiFont("Segoe UI", 8F);
+            _exportBtn.Font = Theme.UiFont("Segoe UI", 8F);
+            _cardsPage.Controls.Add(_importBtn);
+            _cardsPage.Controls.Add(_exportBtn);
 
             _cardsStatus.ForeColor = Theme.TextDim;
             _cardsStatus.Font = Theme.UiFont("Segoe UI", 8.5F);
@@ -166,6 +176,7 @@ namespace DDTDesktop
         {
             if (s == null) return;
             _cur = s;
+            _selScript = s;
             _sel = -1;
             _editing = true;
             _editPage.Visible = true;
@@ -182,13 +193,35 @@ namespace DDTDesktop
         {
             foreach (Control c in _cardsHost.Controls) c.Dispose();
             _cardsHost.Controls.Clear();
+
+            if (_selScript == null || !_all.Contains(_selScript))
+                _selScript = _cur != null && _all.Contains(_cur) ? _cur : (_all.Count > 0 ? _all[0] : null);
+
             for (int i = 0; i < _all.Count; i++)
-                _cardsHost.Controls.Add(new ScriptCard(this, _all[i]));
+            {
+                var card = new ScriptCard(this, _all[i]);
+                card.Selected = ReferenceEquals(_all[i], _selScript);
+                _cardsHost.Controls.Add(card);
+            }
             LayoutCards();
             _cardsStatus.ForeColor = Theme.TextDim;
             _cardsStatus.Text = _all.Count == 0
                 ? "还没有脚本，点「开始录制」录第一段"
-                : _all.Count + " 个脚本 · 卡片可设快捷键/次数/间隔";
+                : _all.Count + " 个脚本 · 点卡片选中，导出只导选中的脚本";
+            _exportBtn.Enabled = _selScript != null;
+        }
+
+        /// <summary>卡片列表选中某个脚本（导出只导它）</summary>
+        internal void SelectScript(RecScript s)
+        {
+            if (s == null || !_all.Contains(s)) return;
+            _selScript = s;
+            foreach (Control c in _cardsHost.Controls)
+            {
+                var card = c as ScriptCard;
+                if (card != null) card.Selected = ReferenceEquals(card.Script, s);
+            }
+            _exportBtn.Enabled = !(_rec.Recording || _player.Running);
         }
 
         void LayoutCards()
@@ -268,6 +301,9 @@ namespace DDTDesktop
             _list.Resize += delegate { RelayoutRows(); };
             _editPage.Controls.Add(_list);
 
+            _dropLine = new Panel { BackColor = Theme.Accent, Visible = false, Height = Dpi.S(2) };
+            _list.Controls.Add(_dropLine);
+
             _empty.Text = "这个脚本还没有动作词条";
             _empty.ForeColor = Theme.TextDim;
             _empty.Font = Theme.UiFont("Segoe UI", 9F);
@@ -276,11 +312,13 @@ namespace DDTDesktop
             _editPage.Controls.Add(_empty);
 
             MakeBtn(_editBtn, "编辑", delegate { EditSelected(); });
+            MakeBtn(_clickBtn, "＋点击", delegate { InsertClick(); });
             MakeBtn(_waitBtn, "＋等待", delegate { InsertWait(); });
             MakeBtn(_delActBtn, "删除", delegate { DeleteSelected(); });
             MakeBtn(_upBtn, "↑", delegate { MoveSelected(-1); });
             MakeBtn(_downBtn, "↓", delegate { MoveSelected(1); });
             _editPage.Controls.Add(_editBtn);
+            _editPage.Controls.Add(_clickBtn);
             _editPage.Controls.Add(_waitBtn);
             _editPage.Controls.Add(_delActBtn);
             _editPage.Controls.Add(_upBtn);
@@ -292,6 +330,41 @@ namespace DDTDesktop
             if (_rec.Recording) { _rec.Stop("已停止录制"); return; }
             if (_player.Running) { _player.Stop(); return; }
             Play(_cur);
+        }
+
+        internal void CardRename(RecScript s)
+        {
+            if (_rec.Recording || _player.Running) return;
+            SelectScript(s);
+            _cur = s;
+            RenameScript(s);
+        }
+
+        void RenameScript(RecScript s)
+        {
+            if (s == null || _rec.Recording || _player.Running) return;
+            string name, desc;
+            if (!ScriptInfoDialog.Show(this, s.Name, s.Desc, out name, out desc)) return;
+            name = (name ?? "").Trim();
+            desc = (desc ?? "").Trim();
+            if (name.Length == 0) { Status("名字不能为空", true); return; }
+            if (name.Length > 60) name = name.Substring(0, 60);
+            if (desc.Length > 120) desc = desc.Substring(0, 120);
+            foreach (var o in _all)
+            {
+                if (ReferenceEquals(o, s)) continue;
+                if (string.Equals(o.Name, name, StringComparison.OrdinalIgnoreCase))
+                {
+                    Status("已有同名脚本「" + name + "」", true);
+                    return;
+                }
+            }
+            s.Name = name;
+            s.Desc = desc;
+            if (_editing && ReferenceEquals(_cur, s)) _nameLabel.Text = name;
+            SaveAll();
+            RefreshCards();
+            Status("已保存脚本「" + name + "」" + (desc.Length > 0 ? " · " + desc : ""));
         }
 
         void Play(RecScript s)
@@ -325,10 +398,16 @@ namespace DDTDesktop
             }
             else
             {
-                _actionBtn.Text = _cur != null && _cur.Times > 1 ? ("▶ 运行 ×" + _cur.Times) : "▶ 运行";
+                string speed = _cur != null && Math.Abs(_cur.Speed - 1.0) > 0.001
+                    ? " · " + _cur.Speed.ToString("0.##") + "x" : "";
+                _actionBtn.Text = _cur != null && _cur.Times > 1
+                    ? ("▶ 运行 ×" + _cur.Times + speed)
+                    : ("▶ 运行" + speed);
                 _actionBtn.ForeColor = Theme.TextMain;
             }
             _backBtn.Enabled = !(_rec.Recording || _player.Running);
+            _importBtn.Enabled = !(_rec.Recording || _player.Running);
+            _exportBtn.Enabled = !(_rec.Recording || _player.Running) && _selScript != null;
         }
 
         void UpdateButtons()
@@ -339,6 +418,7 @@ namespace DDTDesktop
 
             _editBtn.Enabled = !busy && hasSel;
             _delActBtn.Enabled = !busy && hasSel;
+            _clickBtn.Enabled = !busy && hasScript;
             _waitBtn.Enabled = !busy && hasScript;
             _upBtn.Enabled = !busy && hasSel && _sel > 0;
             _downBtn.Enabled = !busy && hasSel && _cur != null && _sel < _cur.Actions.Count - 1;
@@ -351,25 +431,29 @@ namespace DDTDesktop
             int w = Width, h = Height, pad = Dpi.S(14);
 
             _cardsTitle.Location = new Point(pad, Dpi.S(10));
-            _newRecBtn.SetBounds(pad, Dpi.S(34), Dpi.S(140), Dpi.S(28));
+            _newRecBtn.SetBounds(pad, Dpi.S(34), Dpi.S(112), Dpi.S(28));
+            _importBtn.SetBounds(pad + Dpi.S(116), Dpi.S(34), Dpi.S(56), Dpi.S(28));
+            _exportBtn.SetBounds(pad + Dpi.S(176), Dpi.S(34), Dpi.S(56), Dpi.S(28));
             _cardsStatus.SetBounds(pad, Dpi.S(66), Math.Max(Dpi.S(60), w - pad * 2), Dpi.S(18));
             _cardsHost.SetBounds(Dpi.S(6), Dpi.S(88), w - Dpi.S(12), Math.Max(Dpi.S(60), h - Dpi.S(96)));
             if (_playCard != null)
                 _playCard.SetBounds(Dpi.S(6), Dpi.S(6), Math.Max(Dpi.S(120), w - Dpi.S(12)), PlaybackCard.CardH);
 
             _backBtn.SetBounds(pad, Dpi.S(8), Dpi.S(54), Dpi.S(24));
-            _nameLabel.SetBounds(pad + Dpi.S(62), Dpi.S(8), Math.Max(Dpi.S(40), w - pad * 2 - Dpi.S(66)), Dpi.S(24));
+            _nameLabel.SetBounds(pad + Dpi.S(62), Dpi.S(8),
+                                 Math.Max(Dpi.S(40), w - pad * 2 - Dpi.S(66)), Dpi.S(24));
             _actionBtn.SetBounds(pad, Dpi.S(40), Math.Max(Dpi.S(80), w - pad * 2), Dpi.S(28));
             _status.SetBounds(pad, Dpi.S(74), Math.Max(Dpi.S(60), w - pad * 2), Dpi.S(18));
             _list.SetBounds(Dpi.S(8), Dpi.S(96), w - Dpi.S(16), Math.Max(Dpi.S(60), h - Dpi.S(96) - Dpi.S(42)));
             _empty.SetBounds(Dpi.S(8), Dpi.S(96), w - Dpi.S(16), Math.Max(Dpi.S(60), h - Dpi.S(96) - Dpi.S(42)));
 
             int fy = h - Dpi.S(34), x = pad;
-            _editBtn.SetBounds(x, fy, Dpi.S(48), Dpi.S(26)); x += Dpi.S(48) + Dpi.S(5);
-            _waitBtn.SetBounds(x, fy, Dpi.S(58), Dpi.S(26)); x += Dpi.S(58) + Dpi.S(5);
-            _delActBtn.SetBounds(x, fy, Dpi.S(48), Dpi.S(26)); x += Dpi.S(48) + Dpi.S(5);
-            _upBtn.SetBounds(x, fy, Dpi.S(30), Dpi.S(26)); x += Dpi.S(30) + Dpi.S(5);
-            _downBtn.SetBounds(x, fy, Dpi.S(30), Dpi.S(26));
+            _editBtn.SetBounds(x, fy, Dpi.S(38), Dpi.S(26)); x += Dpi.S(38) + Dpi.S(3);
+            _clickBtn.SetBounds(x, fy, Dpi.S(54), Dpi.S(26)); x += Dpi.S(54) + Dpi.S(3);
+            _waitBtn.SetBounds(x, fy, Dpi.S(54), Dpi.S(26)); x += Dpi.S(54) + Dpi.S(3);
+            _delActBtn.SetBounds(x, fy, Dpi.S(38), Dpi.S(26)); x += Dpi.S(38) + Dpi.S(3);
+            _upBtn.SetBounds(x, fy, Dpi.S(26), Dpi.S(26)); x += Dpi.S(26) + Dpi.S(3);
+            _downBtn.SetBounds(x, fy, Dpi.S(26), Dpi.S(26));
 
             RelayoutRows();
             LayoutCards();
@@ -387,6 +471,7 @@ namespace DDTDesktop
 
         void RefreshActions()
         {
+            HideDropLine();
             foreach (var r in _rows) { try { _list.Controls.Remove(r); r.Dispose(); } catch { } }
             _rows.Clear();
             _sel = -1;
@@ -434,6 +519,59 @@ namespace DDTDesktop
                 _rows[i].SetBounds(Dpi.S(2), Dpi.S(2) + i * Dpi.S(28), w, Dpi.S(26));
         }
 
+        // ================= 拖动排序 =================
+
+        /// <summary>根据屏幕鼠标位置算插入序号（0~count）</summary>
+        internal int DropIndexFromScreen(Point screen)
+        {
+            int count = _cur == null ? 0 : _cur.Actions.Count;
+            Point p = _list.PointToClient(screen);
+            // 列表滚动后，客户区坐标要加上滚动偏移才是内容坐标
+            int rel = p.Y - _list.AutoScrollPosition.Y - Dpi.S(2);
+            int i = rel <= 0 ? 0 : rel / Dpi.S(28);
+            if (i > count) i = count;
+            if (i < count)
+            {
+                int off = rel - i * Dpi.S(28);
+                if (off > Dpi.S(13)) i++;
+            }
+            return Math.Max(0, Math.Min(count, i));
+        }
+
+        internal void ShowDropLine(int index)
+        {
+            if (_dropLine == null || _rows.Count == 0) return;
+            int count = _cur == null ? 0 : _cur.Actions.Count;
+            index = Math.Max(0, Math.Min(count, index));
+            int y = Dpi.S(2) + index * Dpi.S(28) - Dpi.S(1);
+            int w = Math.Max(Dpi.S(20), _list.ClientSize.Width - Dpi.S(6));
+            _dropLine.SetBounds(Dpi.S(2), y, w, Dpi.S(2));
+            _dropLine.Visible = true;
+            _dropLine.BringToFront();
+        }
+
+        internal void HideDropLine()
+        {
+            if (_dropLine != null) _dropLine.Visible = false;
+        }
+
+        /// <summary>把 from 序号的动作移到当前鼠标所在的插入位置</summary>
+        internal void DropAction(int from)
+        {
+            HideDropLine();
+            if (_cur == null || from < 0 || from >= _cur.Actions.Count) return;
+            int to = DropIndexFromScreen(Control.MousePosition);
+            if (to == from || to == from + 1) return;   // 原地：没有变化
+            var a = _cur.Actions[from];
+            _cur.Actions.RemoveAt(from);
+            int insert = to > from ? to - 1 : to;
+            _cur.Actions.Insert(insert, a);
+            SaveAll();
+            RefreshActions();
+            SelectRow(insert);
+            Status("已移动到第 " + (insert + 1) + " 条");
+        }
+
         internal void SelectRow(int index)
         {
             _sel = index;
@@ -452,7 +590,7 @@ namespace DDTDesktop
             if (_cur == null || _sel < 0 || _sel >= _cur.Actions.Count) { Status("先选中一条动作", true); return; }
             if (_rec.Recording || _player.Running) return;
             var a = _cur.Actions[_sel];
-            if (ActionEditDialog.Show(this, a, new Size(_cur.SurfaceW, _cur.SurfaceH)))
+            if (ActionEditDialog.Show(this, a, new Size(_cur.SurfaceW, _cur.SurfaceH), PickForDialog))
             {
                 SaveAll();
                 if (_rows.Count == _cur.Actions.Count)
@@ -464,6 +602,65 @@ namespace DDTDesktop
             }
         }
 
+        /// <summary>编辑框里的「点选游戏画面」回调（使用的是当前编辑的脚本）</summary>
+        bool PickForDialog(IWin32Window owner, out Point pt, out string button)
+        {
+            return PickPointForScript(_cur, owner, out pt, out button);
+        }
+
+        /// <summary>在游戏画面上点选一个位置；脚本模式与当前窗口不一致时先切过去，选完再切回</summary>
+        internal bool PickPointForScript(RecScript s, IWin32Window owner, out Point pt, out string button)
+        {
+            pt = Point.Empty;
+            button = "left";
+            var gp = GetActivePanel == null ? null : GetActivePanel();
+            if (gp == null) { Status("请先打开游戏标签", true); return false; }
+            if (gp.GetRenderWidgetHandle() == IntPtr.Zero) { Status("游戏页面还没加载完", true); return false; }
+
+            bool restore = false, prevFull = false;
+            if (s != null && GetFullscreen != null)
+            {
+                prevFull = GetFullscreen();
+                if (prevFull != s.IsFull)
+                {
+                    if (SetFullscreen != null) SetFullscreen(s.IsFull);
+                    WaitSurface(gp, s.SurfaceW, s.SurfaceH);
+                    restore = true;
+                }
+            }
+            try
+            {
+                Rectangle rect;
+                if (!gp.GetSurfaceScreenRect(out rect)) { Status("取不到游戏画面位置", true); return false; }
+                using (var picker = new PointPickerForm(gp, rect))
+                {
+                    var dr = owner == null ? picker.ShowDialog() : picker.ShowDialog(owner);
+                    if (dr != DialogResult.OK) { Status("已取消点选"); return false; }
+                    pt = picker.Picked;
+                    button = picker.Button;
+                    return true;
+                }
+            }
+            finally
+            {
+                if (restore && SetFullscreen != null) SetFullscreen(prevFull);
+            }
+        }
+
+        /// <summary>等窗口切到脚本对应的画面尺寸（点选取坐标必须和脚本同一套坐标）</summary>
+        void WaitSurface(GamePanel gp, int wantW, int wantH)
+        {
+            for (int i = 0; i < 60; i++)
+            {
+                try { Application.DoEvents(); } catch { }
+                Size sz = gp.GetSurfaceSize();
+                if (Math.Abs(sz.Width - wantW) <= 2 && Math.Abs(sz.Height - wantH) <= 2) break;
+                System.Threading.Thread.Sleep(50);
+            }
+            try { Application.DoEvents(); } catch { }
+            System.Threading.Thread.Sleep(150);
+        }
+
         void InsertWait()
         {
             if (_cur == null || _rec.Recording || _player.Running) return;
@@ -473,6 +670,26 @@ namespace DDTDesktop
             RefreshActions();
             SelectRow(at);
             Status("已插入「等待 500 ms」");
+        }
+
+        void InsertClick()
+        {
+            if (_cur == null || _rec.Recording || _player.Running) return;
+            Point p;
+            string button;
+            if (!PickPointForScript(_cur, this, out p, out button)) return;
+            int at = _sel >= 0 ? _sel : _cur.Actions.Count;
+            _cur.Actions.Insert(at, new RecAction
+            {
+                Type = RecType.Click,
+                X = p.X,
+                Y = p.Y,
+                Button = string.IsNullOrEmpty(button) ? "left" : button,
+            });
+            SaveAll();
+            RefreshActions();
+            SelectRow(at);
+            Status("已插入点击 (" + p.X + ", " + p.Y + ") " + RecKeys.ButtonName(button));
         }
 
         void DeleteSelected()
@@ -503,18 +720,18 @@ namespace DDTDesktop
 
         // ================= 卡片操作 =================
 
-        internal void CardPlay(RecScript s) { Play(s); }
-        internal void CardEdit(RecScript s) { if (!_rec.Recording && !_player.Running) ShowEditor(s); }
+        internal void CardPlay(RecScript s) { SelectScript(s); Play(s); }
+        internal void CardEdit(RecScript s) { if (!_rec.Recording && !_player.Running) { SelectScript(s); ShowEditor(s); } }
 
         internal void CardDelete(RecScript s)
         {
             if (_rec.Recording || _player.Running) return;
             if (!ConfirmDialog.Ask(this, "删除脚本", "删除脚本「" + s.Name + "」？删除后无法恢复。")) return;
-            if (!ConfirmDialog.Ask(this, "再次确认", "再次确认删除「" + s.Name + "」吗？")) return;
 
             int idx = _all.IndexOf(s);
             _all.Remove(s);
             if (_cur == s) _cur = _all.Count == 0 ? null : _all[Math.Max(0, Math.Min(_all.Count - 1, idx))];
+            _selScript = _cur;
             SaveAll();
             RefreshCards();
             ReRegisterHotkeys();
@@ -523,7 +740,84 @@ namespace DDTDesktop
         }
 
         internal void CardSave(RecScript s) { SaveAll(); }
-        internal void CardSetHotkey(RecScript s) { SetHotkey(s); }
+        internal void CardSetHotkey(RecScript s) { SelectScript(s); SetHotkey(s); }
+
+        void ImportScripts()
+        {
+            if (_rec.Recording || _player.Running) return;
+            using (var dlg = new OpenFileDialog())
+            {
+                dlg.Title = "导入操作脚本";
+                dlg.Filter = "DDT 操作脚本 (*.xml)|*.xml|所有文件 (*.*)|*.*";
+                dlg.CheckFileExists = true;
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+
+                List<RecScript> list;
+                try { list = ScriptStore.LoadFile(dlg.FileName); }
+                catch (Exception ex)
+                {
+                    _cardsStatus.ForeColor = Theme.Err;
+                    _cardsStatus.Text = "导入失败：" + ex.Message;
+                    return;
+                }
+                if (list.Count == 0)
+                {
+                    _cardsStatus.ForeColor = Theme.Err;
+                    _cardsStatus.Text = "文件里没有可导入的脚本";
+                    return;
+                }
+
+                foreach (var s in list)
+                {
+                    s.Name = UniqueName(string.IsNullOrEmpty(s.Name) ? "导入脚本" : s.Name);
+                    _all.Add(s);
+                }
+                if (_cur == null) _cur = _all[0];
+                _selScript = list[0];
+                SaveAll();
+                RefreshCards();
+                ReRegisterHotkeys();
+                _cardsStatus.ForeColor = Theme.TextDim;
+                _cardsStatus.Text = "已导入 " + list.Count + " 个脚本";
+            }
+        }
+
+        void ExportScripts()
+        {
+            if (_rec.Recording || _player.Running) return;
+            var s = _selScript;
+            if (s == null)
+            {
+                _cardsStatus.ForeColor = Theme.Err;
+                _cardsStatus.Text = "先在列表里选中一个脚本，再点导出";
+                return;
+            }
+            using (var dlg = new SaveFileDialog())
+            {
+                dlg.Title = "导出选中脚本";
+                dlg.Filter = "DDT 操作脚本 (*.xml)|*.xml|所有文件 (*.*)|*.*";
+                dlg.FileName = "DDT操作脚本-" + SafeFileName(s.Name) + ".xml";
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+
+                try { ScriptStore.SaveFile(dlg.FileName, new List<RecScript>(new[] { s })); }
+                catch (Exception ex)
+                {
+                    _cardsStatus.ForeColor = Theme.Err;
+                    _cardsStatus.Text = "导出失败：" + ex.Message;
+                    return;
+                }
+                _cardsStatus.ForeColor = Theme.TextDim;
+                _cardsStatus.Text = "已导出「" + s.Name + "」：" + dlg.FileName;
+            }
+        }
+
+        static string SafeFileName(string name)
+        {
+            string n = string.IsNullOrEmpty(name) ? "脚本" : name.Trim();
+            foreach (char c in System.IO.Path.GetInvalidFileNameChars()) n = n.Replace(c, '_');
+            if (n.Length > 40) n = n.Substring(0, 40);
+            return string.IsNullOrEmpty(n) ? "脚本" : n;
+        }
 
         void SaveAll() { ScriptStore.SaveAll(_all); }
 
@@ -785,9 +1079,21 @@ namespace DDTDesktop
             readonly RecordingPanel _owner;
             readonly RecScript _s;
             readonly Button _play = new Button(), _hot = new Button();
-            readonly IconGlyphButton _edit = new IconGlyphButton { Kind = Icons.Kind.Edit };
+            readonly IconGlyphButton _edit = new IconGlyphButton { Kind = Icons.Kind.List };
             readonly IconGlyphButton _del = new IconGlyphButton { Kind = Icons.Kind.Delete };
+            readonly IconGlyphButton _rename = new IconGlyphButton { Kind = Icons.Kind.Edit };
+            Button _descBtn;
             readonly TextBox _times = new DarkTextBox(), _gap = new DarkTextBox();
+            readonly SelectBox _speed = new SelectBox();
+            static readonly double[] Speeds = { 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0 };
+
+            bool _selected;
+            public RecScript Script { get { return _s; } }
+            public bool Selected
+            {
+                get { return _selected; }
+                set { if (_selected == value) return; _selected = value; Invalidate(); }
+            }
 
             public ScriptCard(RecordingPanel owner, RecScript s)
             {
@@ -801,8 +1107,22 @@ namespace DDTDesktop
                 MakeBtn(_hot, "设置快捷键", delegate { _owner.CardSetHotkey(_s); });
                 MakeBtn(_edit, "", delegate { _owner.CardEdit(_s); });   // 编辑（矢量）
                 MakeBtn(_del, "", delegate { _owner.CardDelete(_s); });    // 删除（矢量）
+                MakeBtn(_rename, "", delegate { _owner.CardRename(_s); }); // 改名（铅笔）
                 _edit.ForeColor = Theme.TextDim;
                 _del.ForeColor = Theme.Err;
+                _rename.ForeColor = Theme.TextDim;
+
+                if (!string.IsNullOrEmpty(s.Desc))
+                {
+                    _descBtn = new Button();
+                    MakeBtn(_descBtn, "查看说明", delegate
+                    {
+                        ScriptInfoDialog.ShowReadOnly(_owner, _s.Name, _s.Desc);
+                    });
+                    _descBtn.Font = Theme.UiFont("Segoe UI", 7.5F);
+                    _descBtn.ForeColor = Theme.AccentHover;
+                    Controls.Add(_descBtn);
+                }
 
                 _times.Text = s.Times.ToString();
                 _times.TextAlign = HorizontalAlignment.Center;
@@ -824,12 +1144,39 @@ namespace DDTDesktop
                     _owner.CardSave(s);
                 };
 
+                var names = new string[Speeds.Length];
+                for (int i = 0; i < Speeds.Length; i++) names[i] = Speeds[i].ToString("0.##") + "x";
+                _speed.Items = names;
+                int si = 0;
+                double best = double.MaxValue;
+                for (int i = 0; i < Speeds.Length; i++)
+                {
+                    double d = Math.Abs(Speeds[i] - s.Speed);
+                    if (d < best) { best = d; si = i; }
+                }
+                _speed.SetSelected(si);
+                s.Speed = Speeds[si];
+                _speed.TextFont = Theme.GetFont("Segoe UI", 8F);
+                _speed.PadX = 6;
+                _speed.Changed += delegate
+                {
+                    s.Speed = Speeds[_speed.SelectedIndex];
+                    _owner.CardSave(s);
+                };
+
                 Controls.Add(_play);
                 Controls.Add(_hot);
                 Controls.Add(_times);
                 Controls.Add(_gap);
+                Controls.Add(_speed);
                 Controls.Add(_edit);
                 Controls.Add(_del);
+                Controls.Add(_rename);
+
+                // 点卡片上的输入框/下拉也把这张卡选上，避免导出时选中的是别的脚本
+                _times.Enter += delegate { _owner.SelectScript(_s); };
+                _gap.Enter += delegate { _owner.SelectScript(_s); };
+                _speed.MouseDown += delegate { _owner.SelectScript(_s); };
                 UpdateHotKeyText();
             }
 
@@ -853,42 +1200,58 @@ namespace DDTDesktop
                 return Math.Max(min, Math.Min(max, n));
             }
 
+            protected override void OnMouseDown(MouseEventArgs e)
+            {
+                base.OnMouseDown(e);
+                if (e.Button == MouseButtons.Left) _owner.SelectScript(_s);
+            }
+
             protected override void OnResize(EventArgs e)
             {
                 base.OnResize(e);
                 int w = Width;
                 _play.SetBounds(Dpi.S(8), Dpi.S(30), Dpi.S(58), Dpi.S(22));
                 _hot.SetBounds(Dpi.S(72), Dpi.S(30), Math.Max(Dpi.S(60), w - Dpi.S(80)), Dpi.S(22));
-                _times.SetBounds(Dpi.S(46), Dpi.S(57), Dpi.S(38), Dpi.S(22));
-                _gap.SetBounds(Dpi.S(136), Dpi.S(57), Dpi.S(56), Dpi.S(22));
+                _times.SetBounds(Dpi.S(38), Dpi.S(57), Dpi.S(34), Dpi.S(22));
+                _gap.SetBounds(Dpi.S(108), Dpi.S(57), Dpi.S(44), Dpi.S(22));
+                _speed.SetBounds(Dpi.S(196), Dpi.S(57), Dpi.S(62), Dpi.S(22));
                 _edit.SetBounds(w - Dpi.S(50), Dpi.S(4), Dpi.S(22), Dpi.S(20));
                 _del.SetBounds(w - Dpi.S(26), Dpi.S(4), Dpi.S(22), Dpi.S(20));
+                _rename.SetBounds(w - Dpi.S(74), Dpi.S(4), Dpi.S(22), Dpi.S(20));
+                if (_descBtn != null)
+                    _descBtn.SetBounds(w - Dpi.S(136), Dpi.S(4), Dpi.S(58), Dpi.S(20));
             }
 
             protected override void OnPaint(PaintEventArgs e)
             {
                 var g = e.Graphics;
                 var r = new RectangleF(0.5f, 0.5f, Width - 1, Height - 1);
-                Theme.FillRounded(g, r, 6, Theme.Card);
-                Theme.DrawRounded(g, r, 6, Theme.Border, 1f);
+                Theme.FillRounded(g, r, 6, _selected ? Theme.CardHover : Theme.Card);
+                Theme.DrawRounded(g, r, 6, _selected ? Theme.Accent : Theme.Border, _selected ? 2f : 1f);
+                if (_selected)
+                    using (var b = new SolidBrush(Theme.Accent))
+                        g.FillRectangle(b, Dpi.S(2), Dpi.S(12), Dpi.S(3), Height - Dpi.S(24));
 
+                float titleW = _descBtn != null ? Width - Dpi.SF(146f) : Width - Dpi.SF(86f);
                 using (var b = new SolidBrush(Theme.TextMain))
                     g.DrawString(_s.Name, Theme.GetFont("Segoe UI", 9F, FontStyle.Bold), b,
-                        new RectangleF(Dpi.S(10), Dpi.S(6), Math.Max(Dpi.S(60), Width - Dpi.S(66)), Dpi.S(18)),
+                        new RectangleF(Dpi.S(10), Dpi.S(6), Math.Max(Dpi.S(40), titleW), Dpi.S(18)),
                         Theme.SfEllipsis);
 
+                var modeFont = Theme.GetFont("Segoe UI", 8F);
                 using (var b = new SolidBrush(_s.IsFull ? Theme.AccentHover : Theme.TextDim))
-                    g.DrawString("[" + _s.ModeName + "]", Theme.GetFont("Segoe UI", 8F), b, Dpi.S(10), Dpi.S(84));
+                    g.DrawString("[" + _s.ModeName + "]", modeFont, b, Dpi.S(10), Dpi.S(84));
 
                 using (var b = new SolidBrush(Theme.TextDim))
                 {
-                    g.DrawString("次数", Theme.GetFont("Segoe UI", 8F), b, Dpi.S(12), Dpi.S(60));
-                    g.DrawString("间隔", Theme.GetFont("Segoe UI", 8F), b, Dpi.S(92), Dpi.S(60));
-                    g.DrawString("ms", Theme.GetFont("Segoe UI", 8F), b, Dpi.S(196), Dpi.S(60));
+                    g.DrawString("次数", Theme.GetFont("Segoe UI", 8F), b, Dpi.S(10), Dpi.S(60));
+                    g.DrawString("间隔", Theme.GetFont("Segoe UI", 8F), b, Dpi.S(78), Dpi.S(60));
+                    g.DrawString("ms", Theme.GetFont("Segoe UI", 8F), b, Dpi.S(154), Dpi.S(60));
+                    g.DrawString("倍速", Theme.GetFont("Segoe UI", 8F), b, Dpi.S(172), Dpi.S(60));
                 }
                 if (_s._hotkeyConflict)
                     using (var b = new SolidBrush(Theme.Err))
-                        g.DrawString("快捷键冲突", Theme.GetFont("Segoe UI", 8F), b, Dpi.S(52), Dpi.S(84));
+                        g.DrawString("快捷键冲突", modeFont, b, Width - Dpi.S(70), Dpi.S(84));
             }
         }
 
@@ -899,7 +1262,9 @@ namespace DDTDesktop
             readonly RecordingPanel _owner;
             readonly int _index;
             public RecAction Action;
-            bool _hot, _sel;
+            bool _hot, _sel, _drag, _dragMoved, _dragFront;
+            Point _dragStart;
+            int _dragOriginTop, _grabDy;
 
             public bool Selected { get { return _sel; } set { _sel = value; Invalidate(); } }
 
@@ -919,8 +1284,73 @@ namespace DDTDesktop
             protected override void OnMouseDown(MouseEventArgs e)
             {
                 base.OnMouseDown(e);
-                if (e.Button == MouseButtons.Left) _owner.SelectRow(_index);
+                if (e.Button != MouseButtons.Left) return;
+                _owner.SelectRow(_index);
+                // 左侧拖动柄（两列圆点）按下才进入拖动，避免影响双击编辑
+                if (e.X <= Dpi.S(22))
+                {
+                    _drag = true;
+                    _dragMoved = false;
+                    _dragFront = false;
+                    _dragStart = Control.MousePosition;
+                    _dragOriginTop = Top;
+                    _grabDy = e.Y;
+                    Capture = true;
+                    Cursor = Cursors.SizeAll;
+                    Invalidate();
+                }
             }
+
+            protected override void OnMouseMove(MouseEventArgs e)
+            {
+                base.OnMouseMove(e);
+                if (_drag)
+                {
+                    if (!_dragMoved)
+                    {
+                        Point d = Control.MousePosition;
+                        if (Math.Abs(d.X - _dragStart.X) + Math.Abs(d.Y - _dragStart.Y) >= 4)
+                            _dragMoved = true;
+                    }
+                    if (_dragMoved)
+                    {
+                        // 拖动的行跟随鼠标移动（夹在列表可视范围内，避免撑出滚动条）
+                        var sc = Parent as ScrollableControl;
+                        if (sc != null)
+                        {
+                            Point p = Parent.PointToClient(Control.MousePosition);
+                            int contentY = p.Y - sc.AutoScrollPosition.Y;
+                            int visTop = -sc.AutoScrollPosition.Y;
+                            int newTop = contentY - _grabDy;
+                            int minTop = visTop;
+                            int maxTop = visTop + Parent.ClientSize.Height - Height;
+                            if (maxTop < minTop) maxTop = minTop;
+                            Top = Math.Max(minTop, Math.Min(maxTop, newTop));
+                            if (!_dragFront) { _dragFront = true; BringToFront(); }
+                        }
+                        _owner.ShowDropLine(_owner.DropIndexFromScreen(Control.MousePosition));
+                        return;
+                    }
+                    return;
+                }
+                Cursor = e.X <= Dpi.S(22) ? Cursors.SizeAll : Cursors.Hand;
+            }
+
+            protected override void OnMouseUp(MouseEventArgs e)
+            {
+                base.OnMouseUp(e);
+                if (!_drag) return;
+                bool moved = _dragMoved;
+                _drag = false;
+                _dragMoved = false;
+                Capture = false;
+                Cursor = Cursors.Hand;
+                _owner.HideDropLine();
+                Top = _dragOriginTop;   // 重排会重建行；没移动时回原位
+                Invalidate();
+                if (moved) _owner.DropAction(_index);
+            }
+
             protected override void OnDoubleClick(EventArgs e)
             {
                 base.OnDoubleClick(e);
@@ -931,14 +1361,255 @@ namespace DDTDesktop
             {
                 var g = e.Graphics;
                 var r = new RectangleF(0.5f, 0.5f, Width - 1, Height - 1);
-                Theme.FillRounded(g, r, 4, _sel ? Theme.CardHover : (_hot ? Theme.Card : Theme.Panel));
+                Theme.FillRounded(g, r, 4, (_drag || _sel) ? Theme.CardHover : (_hot ? Theme.Card : Theme.Panel));
                 if (_sel) Theme.DrawRounded(g, r, 4, Theme.Accent, 1f);
+
+                // 左侧拖动柄：两列三行圆点
+                float gx = Dpi.SF(7), gy = (Height - Dpi.SF(13)) / 2f;
+                using (var b = new SolidBrush(_sel ? Theme.AccentHover : Theme.TextDim))
+                {
+                    for (int row = 0; row < 3; row++)
+                        for (int col = 0; col < 2; col++)
+                            g.FillEllipse(b, gx + col * Dpi.SF(5), gy + row * Dpi.SF(5),
+                                          Dpi.SF(2.2f), Dpi.SF(2.2f));
+                }
 
                 string text = (_index + 1) + ". " + (Action == null ? "" : Action.Describe());
                 using (var b = new SolidBrush(_sel ? Theme.TextMain : Theme.TextDim))
                     g.DrawString(text, Theme.GetFont("Segoe UI", 8.5F), b,
-                        new RectangleF(Dpi.S(8), Dpi.S(5), Width - Dpi.S(14), Height - Dpi.S(8)),
+                        new RectangleF(Dpi.S(22), Dpi.S(5), Width - Dpi.S(28), Height - Dpi.S(8)),
                         Theme.SfEllipsis);
+            }
+        }
+
+        // ================= 脚本命名 / 描述 =================
+
+        /// <summary>脚本命名框：名称 + 可选描述；只读模式用于查看说明</summary>
+        class ScriptInfoDialog : Form
+        {
+            readonly DarkTextBox _nameBox = new DarkTextBox();
+            readonly DarkTextBox _descBox = new DarkTextBox();
+            readonly bool _readOnly;
+
+            ScriptInfoDialog(string name, string desc, bool readOnly)
+            {
+                _readOnly = readOnly;
+                AutoScaleMode = AutoScaleMode.None;
+                FormBorderStyle = FormBorderStyle.None;
+                StartPosition = FormStartPosition.CenterParent;
+                ClientSize = new Size(420, 300);
+                BackColor = Theme.Panel;
+                ShowInTaskbar = false;
+                KeyPreview = true;
+                DoubleBuffered = true;
+
+                Controls.Add(Cap("脚本名称", 24, 56));
+                _nameBox.Text = name ?? "";
+                _nameBox.MaxLength = 60;
+                _nameBox.Font = Theme.UiFont("Segoe UI", 10.5F);
+                _nameBox.SetBounds(24, 78, ClientSize.Width - 48, 30);
+                _nameBox.ReadOnly = readOnly;
+                _nameBox.TabStop = !readOnly;
+                Controls.Add(_nameBox);
+
+                Controls.Add(Cap("描述（可选，点卡片「查看说明」查看）", 24, 120));
+                _descBox.Text = desc ?? "";
+                _descBox.MaxLength = 120;
+                _descBox.Multiline = true;
+                _descBox.AcceptsReturn = true;
+                _descBox.WordWrap = true;
+                _descBox.Font = Theme.UiFont("Segoe UI", 9.5F);
+                _descBox.SetBounds(24, 142, ClientSize.Width - 48, 84);
+                _descBox.ReadOnly = readOnly;
+                _descBox.TabStop = !readOnly;
+                Controls.Add(_descBox);
+
+                if (readOnly)
+                {
+                    var close = Btn("关闭", ClientSize.Width - 134, 250, 110, Theme.Card, Theme.TextMain, false);
+                    close.Click += delegate { DialogResult = DialogResult.Cancel; Close(); };
+                    Controls.Add(close);
+                    CancelButton = close;
+                }
+                else
+                {
+                    var ok = Btn("保存", ClientSize.Width - 134, 250, 110, Theme.Accent, Color.White, true);
+                    ok.Click += delegate { DialogResult = DialogResult.OK; Close(); };
+                    var cancel = Btn("取消", ClientSize.Width - 256, 250, 110, Theme.Card, Theme.TextMain, false);
+                    cancel.Click += delegate { DialogResult = DialogResult.Cancel; Close(); };
+                    Controls.Add(ok);
+                    Controls.Add(cancel);
+                    AcceptButton = ok;
+                    CancelButton = cancel;
+                }
+
+                Dpi.Layout(this, true);
+            }
+
+            static Label Cap(string text, int x, int y)
+            {
+                return new Label
+                {
+                    Text = text,
+                    ForeColor = Theme.TextDim,
+                    Font = Theme.UiFont("Segoe UI", 9F),
+                    AutoSize = true,
+                    Location = new Point(x, y),
+                };
+            }
+
+            static Button Btn(string text, int x, int y, int w, Color back, Color fore, bool bold)
+            {
+                var b = new Button
+                {
+                    Text = text,
+                    Location = new Point(x, y),
+                    Size = new Size(w, 38),
+                    FlatStyle = FlatStyle.Flat,
+                    BackColor = back,
+                    ForeColor = fore,
+                    Font = Theme.UiFont("Segoe UI", 10F, bold ? FontStyle.Bold : FontStyle.Regular),
+                    Cursor = Cursors.Hand,
+                };
+                b.FlatAppearance.BorderSize = 0;
+                return b;
+            }
+
+            public static bool Show(IWin32Window owner, string name, string desc,
+                                    out string newName, out string newDesc)
+            {
+                using (var dlg = new ScriptInfoDialog(name, desc, false))
+                {
+                    bool ok = dlg.ShowDialog(owner) == DialogResult.OK;
+                    newName = dlg._nameBox.Text;
+                    newDesc = dlg._descBox.Text;
+                    return ok;
+                }
+            }
+
+            /// <summary>只读查看脚本说明</summary>
+            public static void ShowReadOnly(IWin32Window owner, string name, string desc)
+            {
+                using (var dlg = new ScriptInfoDialog(name, desc, true))
+                    dlg.ShowDialog(owner);
+            }
+
+            protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+            {
+                if (keyData == Keys.Escape) { DialogResult = DialogResult.Cancel; Close(); return true; }
+                return base.ProcessCmdKey(ref msg, keyData);
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                base.OnPaint(e);
+                var g = e.Graphics;
+                using (var b = new SolidBrush(Theme.TextMain))
+                    g.DrawString(_readOnly ? "脚本说明" : "脚本命名",
+                        Theme.GetFont("Segoe UI", 12F, FontStyle.Bold), b, Dpi.S(24), Dpi.S(16));
+                using (var pen = new Pen(Theme.Border, 1))
+                    g.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+            }
+
+            protected override void WndProc(ref Message m)
+            {
+                if (m.Msg == 0x84)
+                {
+                    base.WndProc(ref m);
+                    if ((int)m.Result == 1) m.Result = (IntPtr)2;
+                    return;
+                }
+                base.WndProc(ref m);
+            }
+        }
+
+        // ================= 点选取点 =================
+
+        /// <summary>覆盖在游戏画面上的取点遮罩：点一下记录坐标，Esc 取消</summary>
+        class PointPickerForm : Form
+        {
+            readonly GamePanel _gp;
+            Point _mouse = new Point(-1, -1);
+            public Point Picked;
+            public string Button = "left";
+
+            public PointPickerForm(GamePanel gp, Rectangle rect)
+            {
+                _gp = gp;
+                AutoScaleMode = AutoScaleMode.None;
+                FormBorderStyle = FormBorderStyle.None;
+                StartPosition = FormStartPosition.Manual;
+                Bounds = rect;
+                TopMost = true;
+                ShowInTaskbar = false;
+                KeyPreview = true;
+                BackColor = Color.FromArgb(10, 22, 44);
+                Opacity = 0.4;
+                Cursor = Cursors.Cross;
+                DoubleBuffered = true;
+            }
+
+            protected override void OnMouseMove(MouseEventArgs e)
+            {
+                base.OnMouseMove(e);
+                _mouse = e.Location;
+                Invalidate();
+            }
+
+            protected override void OnMouseDown(MouseEventArgs e)
+            {
+                base.OnMouseDown(e);
+                Point screen = PointToScreen(e.Location);
+                Point surf;
+                if (!_gp.ScreenToSurface(screen, out surf)) return;
+                Size sz = _gp.GetSurfaceSize();
+                Picked = new Point(Math.Max(0, Math.Min(sz.Width - 1, surf.X)),
+                                   Math.Max(0, Math.Min(sz.Height - 1, surf.Y)));
+                Button = e.Button == MouseButtons.Right ? "right"
+                       : e.Button == MouseButtons.Middle ? "middle" : "left";
+                DialogResult = DialogResult.OK;
+                Close();
+            }
+
+            protected override void OnKeyDown(KeyEventArgs e)
+            {
+                if (e.KeyCode == Keys.Escape)
+                {
+                    DialogResult = DialogResult.Cancel;
+                    Close();
+                    return;
+                }
+                base.OnKeyDown(e);
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                base.OnPaint(e);
+                var g = e.Graphics;
+
+                string tip = "点击游戏画面选择位置 · Esc 取消";
+                // 注意：Theme.GetFont 返回的是全局缓存实例，不能 using 释放，
+                // 否则后续用同一字号/字体的对话框绘制会抛异常（表现为白底 + 红叉）。
+                using (var f = Theme.UiFont("Segoe UI", 12F, FontStyle.Bold))
+                {
+                    var sz = g.MeasureString(tip, f);
+                    float x = Math.Max(10, (Width - sz.Width) / 2), y = 14;
+                    using (var b = new SolidBrush(Color.FromArgb(0, 0, 0)))
+                        g.FillRectangle(b, x - 10, y - 6, sz.Width + 20, sz.Height + 12);
+                    using (var b = new SolidBrush(Color.White))
+                        g.DrawString(tip, f, b, x, y);
+                }
+
+                if (_mouse.X >= 0)
+                {
+                    using (var pen = new Pen(Color.FromArgb(255, 200, 80), 1))
+                    {
+                        g.DrawLine(pen, 0, _mouse.Y, Width, _mouse.Y);
+                        g.DrawLine(pen, _mouse.X, 0, _mouse.X, Height);
+                    }
+                }
+                using (var pen = new Pen(Color.FromArgb(255, 200, 80), 2))
+                    g.DrawRectangle(pen, 1, 1, Math.Max(1, Width - 3), Math.Max(1, Height - 3));
             }
         }
     }

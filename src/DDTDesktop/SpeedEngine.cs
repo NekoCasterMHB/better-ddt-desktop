@@ -51,9 +51,15 @@ namespace DDTDesktop
         static readonly object _lock = new object();
         static readonly HashSet<int> _injected = new HashSet<int>();
         static readonly HashSet<int> _known = new HashSet<int>();
+        static readonly HashSet<int> _unownedPids = new HashSet<int>();
         static readonly Dictionary<int, double> _ratioByPid = new Dictionary<int, double>();
         static readonly Dictionary<int, GamePanel> _panelByPid = new Dictionary<int, GamePanel>();
-        static readonly Queue<GamePanel> _pendingTabs = new Queue<GamePanel>();
+        struct PendingTab { public GamePanel Panel; public DateTime At; }
+        static readonly List<PendingTab> _pendingTabs = new List<PendingTab>();
+        // 共享内存句柄必须一直持有：只写一次就关掉的话，命名对象会随最后一个句柄消失，
+        // 之后注入进进程的 speedhook32.dll 再 OpenFileMapping 就找不到了（倍速失效的根因）。
+        static readonly Dictionary<int, IntPtr> _mapHandles = new Dictionary<int, IntPtr>();
+        static readonly Dictionary<int, IntPtr> _mapViews = new Dictionary<int, IntPtr>();
         static string _dllPath;
 
         /// <summary>未单独设置的标签按 1.0x（不注入）</summary>
@@ -63,7 +69,11 @@ namespace DDTDesktop
         public static void TabStarted(GamePanel panel)
         {
             if (panel == null) return;
-            lock (_lock) _pendingTabs.Enqueue(panel);
+            lock (_lock)
+            {
+                _pendingTabs.Add(new PendingTab { Panel = panel, At = DateTime.UtcNow });
+                if (_pendingTabs.Count > 32) _pendingTabs.RemoveRange(0, _pendingTabs.Count - 32);
+            }
         }
 
         /// <summary>设置某个标签的倍速（立即写该进程的共享内存，必要时注入）</summary>
@@ -75,30 +85,91 @@ namespace DDTDesktop
             panel.Speed = v;
             lock (_lock)
             {
-                int pid = 0;
-                foreach (var kv in _panelByPid) if (ReferenceEquals(kv.Value, panel)) { pid = kv.Key; break; }
-                if (pid != 0) WriteRatio(pid, v);
+                // 同一标签可能对应多个插件进程（页面重建），全部同步成新倍速
+                foreach (var kv in _panelByPid)
+                    if (ReferenceEquals(kv.Value, panel)) WriteRatio(kv.Key, v);
             }
             MaintainAsync();
         }
 
-        /// <summary>把该进程的倍速写进 "Local\DDTSpeed_<pid>"</summary>
+        /// <summary>把该进程的倍速写进 "Local\DDTSpeed_<pid>"；句柄常驻，DLL 注入后才能读到</summary>
         static void WriteRatio(int pid, double v)
         {
             _ratioByPid[pid] = v;
             try
             {
-                IntPtr map = CreateFileMappingW(new IntPtr(-1), IntPtr.Zero, PAGE_READWRITE, 0, MapSize, MapPrefix + pid);
-                if (map == IntPtr.Zero) return;
-                IntPtr view = MapViewOfFile(map, 0x0002 | 0x0004, 0, 0, (UIntPtr)MapSize);
-                if (view != IntPtr.Zero)
+                IntPtr view;
+                if (!_mapViews.TryGetValue(pid, out view) || view == IntPtr.Zero)
                 {
-                    Marshal.WriteInt32(view, (int)Math.Round(v * 1000));
-                    UnmapViewOfFile(view);
+                    IntPtr map = CreateFileMappingW(new IntPtr(-1), IntPtr.Zero, PAGE_READWRITE, 0, MapSize, MapPrefix + pid);
+                    if (map == IntPtr.Zero)
+                    {
+                        return;
+                    }
+                    view = MapViewOfFile(map, 0x0002 | 0x0004, 0, 0, (UIntPtr)MapSize);
+                    if (view == IntPtr.Zero)
+                    {
+                        CloseHandle(map);
+                        return;
+                    }
+                    _mapHandles[pid] = map;
+                    _mapViews[pid] = view;
                 }
-                CloseHandle(map);
+                Marshal.WriteInt32(view, (int)Math.Round(v * 1000));
             }
             catch { }
+        }
+
+        static void RemovePid(int pid)
+        {
+            _known.Remove(pid);
+            _unownedPids.Remove(pid);
+            _ratioByPid.Remove(pid);
+            _panelByPid.Remove(pid);
+            _injected.Remove(pid);
+            IntPtr view, map;
+            if (_mapViews.TryGetValue(pid, out view))
+            {
+                try { if (view != IntPtr.Zero) UnmapViewOfFile(view); } catch { }
+                _mapViews.Remove(pid);
+            }
+            if (_mapHandles.TryGetValue(pid, out map))
+            {
+                try { if (map != IntPtr.Zero) CloseHandle(map); } catch { }
+                _mapHandles.Remove(pid);
+            }
+        }
+
+        static bool PanelHasPid(GamePanel panel)
+        {
+            foreach (var kv in _panelByPid) if (ReferenceEquals(kv.Value, panel)) return true;
+            return false;
+        }
+
+        /// <summary>
+        /// 取最近一次开始加载、且还没有插件进程的标签：插件进程通常在导航开始后几百毫秒内创建，
+        /// 用"最近"而不是先进先出，避免登录页等早先的登记抢走别的标签的插件进程。
+        /// </summary>
+        static GamePanel TakePendingTab()
+        {
+            for (int i = _pendingTabs.Count - 1; i >= 0; i--)
+            {
+                var cand = _pendingTabs[i].Panel;
+                if (PanelHasPid(cand)) continue;
+                _pendingTabs.RemoveAt(i);
+                return cand;
+            }
+            return null;
+        }
+
+        static int TakeUnownedPid()
+        {
+            foreach (int pid in _unownedPids)
+            {
+                _unownedPids.Remove(pid);
+                return pid;
+            }
+            return 0;
         }
 
         static int _busy;
@@ -125,22 +196,35 @@ namespace DDTDesktop
                 {
                     var alive = new HashSet<int>(pids);
                     foreach (var dead in new List<int>(_known))
-                        if (!alive.Contains(dead)) { _known.Remove(dead); _ratioByPid.Remove(dead); _panelByPid.Remove(dead); _injected.Remove(dead); }
+                        if (!alive.Contains(dead)) RemovePid(dead);
 
+                    // 1) 新插件进程：优先配给排队中的标签；没有排队标签就先挂起，等标签登记时再认领
                     foreach (int pid in pids)
                     {
                         if (_known.Contains(pid)) continue;
-                        GamePanel owner = null;
-                        while (_pendingTabs.Count > 0)
-                        {
-                            var cand = _pendingTabs.Dequeue();
-                            bool already = false;
-                            foreach (var kv in _panelByPid) if (ReferenceEquals(kv.Value, cand)) { already = true; break; }
-                            if (!already) { owner = cand; break; }
-                        }
-                        if (owner != null) _panelByPid[pid] = owner;
                         _known.Add(pid);
-                        WriteRatio(pid, owner != null ? owner.Speed : Default);
+                        GamePanel owner = TakePendingTab();
+                        if (owner != null)
+                        {
+                            _panelByPid[pid] = owner;
+                            WriteRatio(pid, owner.Speed);
+                        }
+                        else
+                        {
+                            _unownedPids.Add(pid);
+                            WriteRatio(pid, Default);
+                        }
+                    }
+
+                    // 2) 迟到登记的标签：插件进程可能先于 FrameLoadStart 出现，这里补一次归属
+                    while (_pendingTabs.Count > 0 && _unownedPids.Count > 0)
+                    {
+                        GamePanel owner = TakePendingTab();
+                        if (owner == null) break;
+                        int pid = TakeUnownedPid();
+                        if (pid == 0) break;
+                        _panelByPid[pid] = owner;
+                        WriteRatio(pid, owner.Speed);
                     }
 
                     string dll = null;
@@ -186,6 +270,9 @@ namespace DDTDesktop
             var list = new List<int>();
             try
             {
+                // 只认本进程的插件进程：--host-process-id 就是主程序 PID。
+                // 否则同时开两个登录器实例时，会把对方的 ppapi 进程也当成自己的来注入。
+                string self = "--host-process-id=" + System.Diagnostics.Process.GetCurrentProcess().Id;
                 using (var searcher = new System.Management.ManagementObjectSearcher(
                     "SELECT ProcessId, CommandLine FROM Win32_Process WHERE Name='CefSharp.BrowserSubprocess.exe'"))
                 {
@@ -193,6 +280,7 @@ namespace DDTDesktop
                     {
                         string cmd = o["CommandLine"] as string;
                         if (cmd == null || cmd.IndexOf("--type=ppapi", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                        if (cmd.IndexOf(self, StringComparison.Ordinal) < 0) continue;
                         list.Add(Convert.ToInt32(o["ProcessId"]));
                     }
                 }

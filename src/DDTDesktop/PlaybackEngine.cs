@@ -60,6 +60,10 @@ namespace DDTDesktop
             var pressedKeys = new HashSet<int>();
             bool mouseDown = false;
             string downButton = "left";
+            // 回放倍速：等待、拖拽时长、动作间的小延时都按比例缩放（间隔仍按真实时间）
+            double sp = script.Speed;
+            if (sp < 0.25) sp = 0.25;
+            if (sp > 4.0) sp = 4.0;
 
             try
             {
@@ -106,7 +110,7 @@ namespace DDTDesktop
                     switch (a.Type)
                     {
                         case RecType.Wait:
-                            Sleep(a.Ms);
+                            Sleep((int)Math.Round(a.Ms / sp));
                             break;
 
                         case RecType.Click:
@@ -116,7 +120,7 @@ namespace DDTDesktop
                             if (!gp.PlaybackMouse("mousePressed", p, a.Button, 1, mask, 0, 0, 3000))
                                 gp.PlaybackMouseFallback("mousePressed", p, a.Button, mask);
                             mouseDown = true; downButton = a.Button;
-                            Thread.Sleep(25);
+                            Thread.Sleep(Math.Max(3, (int)(25 / sp)));
                             if (_stop) break;
                             if (!gp.PlaybackMouse("mouseReleased", p, a.Button, 1, 0, 0, 0, 3000))
                                 gp.PlaybackMouseFallback("mouseReleased", p, a.Button, 0);
@@ -131,7 +135,7 @@ namespace DDTDesktop
                             {
                                 // 兜底：滚轮没有 PostMessage 版本，忽略
                             }
-                            Thread.Sleep(20);
+                            Thread.Sleep(Math.Max(3, (int)(20 / sp)));
                             break;
                         }
 
@@ -151,7 +155,7 @@ namespace DDTDesktop
                             pts.Add(new Point(a.X2, a.Y2));
 
                             int steps = Math.Max(1, pts.Count - 1);
-                            int per = a.Ms > 0 ? Math.Max(8, a.Ms / steps) : 15;
+                            int per = a.Ms > 0 ? Math.Max(4, (int)(a.Ms / (double)steps / sp)) : Math.Max(3, (int)(15 / sp));
                             for (int k = 1; k < pts.Count; k++)
                             {
                                 if (_stop) break;
@@ -172,14 +176,14 @@ namespace DDTDesktop
                             if (!gp.PlaybackKey(a.Vk, true, a.Mods, 3000))
                                 gp.PlaybackKeyFallback(a.Vk, true, a.Mods);
                             pressedKeys.Add(a.Vk);
-                            Thread.Sleep(15);
+                            Thread.Sleep(Math.Max(2, (int)(15 / sp)));
                             break;
 
                         case RecType.KeyUp:
                             if (!gp.PlaybackKey(a.Vk, false, a.Mods, 3000))
                                 gp.PlaybackKeyFallback(a.Vk, false, a.Mods);
                             pressedKeys.Remove(a.Vk);
-                            Thread.Sleep(15);
+                            Thread.Sleep(Math.Max(2, (int)(15 / sp)));
                             break;
                     }
                 }

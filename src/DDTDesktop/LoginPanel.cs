@@ -589,6 +589,7 @@ namespace DDTDesktop
             a.Platform = r.Platform;
             a.User = r.User;
             a.Pass = r.Pass;
+            a.SecondPassEnc = r.SecondPassEnc;
             a.ServerId = r.ServerId;
             a.Note = r.Note;
             AccountStore.Save(_accounts);
@@ -617,6 +618,7 @@ namespace DDTDesktop
             if (exist != null)
             {
                 exist.Pass = acc.Pass;
+                exist.SecondPassEnc = acc.SecondPassEnc;
                 exist.ServerId = acc.ServerId;
                 exist.Note = acc.Note;
                 _selected = exist;
